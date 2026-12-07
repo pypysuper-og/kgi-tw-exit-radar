@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+.setup/
+runtime/
+*.sqlite*
+*.db
+*.log
+*.pfx
+*.p12
+*.pem
+*.key
+.env
+errMsg.ini
+

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "python": "3.13.5",
+  "webview2_version": "157.0.4341.60",
+  "webview2_url": "https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/9d6605ff-c172-41a1-8116-e1bb02b93a01/Microsoft.WebView2.FixedVersionRuntime.157.0.4341.60.x64.cab",
+  "webview2_sha256": "1bad3df802a4c21f6b271cf3cd640912056291e3915b86fa7577a18899f761b9",
+  "maximum_path": 240,
+  "dependency_path_reserve": 170,
+  "maximum_source_root": 180
+}

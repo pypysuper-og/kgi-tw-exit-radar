@@ -1,0 +1,16 @@
+@font-face{font-family:Montserrat;src:url('fonts/Montserrat-VF.ttf') format('truetype');font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:'Source Han Sans TW';src:url('fonts/SourceHanSansTW-VF.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
+:root{--paper:#f4f7fb;--ink:#182c49;--muted:#69798e;--line:#e1e7ef;--gold:#f15a21;--white:#ffffff;--loss:#a83b1c;--gain:#267a42;--brand-blue:#00367c;--brand-orange:#f15a21;--brand-green:#51b848;font-synthesis:none}
+body{font-family:Montserrat,'Source Han Sans TW',sans-serif}
+.masthead h1,h2,.market-clock strong,.quote-line strong{color:var(--brand-blue)}
+button.primary{background:var(--brand-blue);border-color:var(--brand-blue)}button.primary:hover{background:#00285f}
+button:hover{background:#edf3fb}.mode{background:#e6effa;color:#00367c}.mode.live{background:#ffebe2;color:#913311}
+.bubble-garden{background:radial-gradient(ellipse at center,#e8f0fa99,transparent 68%)}
+.bubble{--bubble-bg:#dceaf8;min-width:148px;min-height:148px;border-color:#00367c44;box-shadow:0 14px 24px -18px #00367c55,inset 0 -9px 24px #00367c0c}
+.bubble.gain{--bubble-bg:#d9efcf;border-color:#51b84888}.bubble.loss{--bubble-bg:#f8d6c5;border-color:#f15a2177}
+.bubble.attention{outline-color:var(--brand-orange)}.bubble.exiting{outline-color:var(--brand-blue)}
+.empty-orbit{border-color:#00367c66;box-shadow:23px -13px 0 -20px #51b84866}
+.pending-entries p{border-color:#f15a21;background:#fff3ed}.alerts-section{background:#fff0e7;border-color:#f15a21}
+.message{background:#edf3fb;border-color:#00367c}.message.error{background:#fff0e7;border-color:#f15a21}
+progress{accent-color:#00367c}.check input{accent-color:#00367c}
+progress::-webkit-progress-bar{background:#dbe5f1}progress::-webkit-progress-value{background:#00367c}progress::-moz-progress-bar{background:#00367c}

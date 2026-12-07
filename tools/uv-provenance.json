@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "version": "0.9.25",
+  "platform": "x86_64-pc-windows-msvc",
+  "release": "https://github.com/astral-sh/uv/releases/tag/0.9.25",
+  "release_commit": "38fcac0f3668986727aa7ba6290e8cb94c1dbe5f",
+  "archive_url": "https://github.com/astral-sh/uv/releases/download/0.9.25/uv-x86_64-pc-windows-msvc.zip",
+  "archive_sha256": "d63f8e59cf76bcce9cb8a3eac6c1a89adce0f89a29bacca978c9bf842f419277",
+  "executable_sha256": "df3b539596db521d31021d2586737db0719c5e649f0c1345923b8f2fc86b297f",
+  "checked_on": "2026-11-13",
+  "verification": "Official immutable GitHub release digest, followed by hashing uv.exe extracted from the verified ZIP. This is provenance, not SAC acceptance."
+}

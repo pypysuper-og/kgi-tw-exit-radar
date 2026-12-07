@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>日內出場雷達 · SuperPy</title>
+  <link rel="icon" href="/static/workbench.ico">
+  <link rel="stylesheet" href="/static/brand.css"><link rel="stylesheet" href="/static/consulting.css">
+  <link rel="stylesheet" href="/static/desktop.css">
+  <link rel="stylesheet" href="/static/aquarium.css">
+  <link rel="stylesheet" href="/static/showcase.css">
+  <link rel="stylesheet" href="/static/caishen.css">
+  <script defer src="/static/aquarium.js"></script>
+  <script defer src="/static/showcase.js"></script>
+  <script defer src="/static/app.js"></script>
+  <script defer src="/static/review-ledger.js"></script>
+  <script defer src="/static/review.js"></script>
+</head>
+<body class="entry-collapsed">
+<header class="app-header">
+  <div class="brand-mark" aria-hidden="true">S<span>p</span></div>
+  <div class="app-title"><span class="product-name">SUPERPY / EXIT RADAR</span><h1>日內出場雷達</h1></div>
+<div class="header-actions"><div id="mode-indicator" class="mode-indicator" role="status"><span id="mode-symbol" class="mode-glyph" data-mode="unselected" aria-hidden="true"></span><div><strong id="mode-name">請選擇本次模式</strong><small>本次固定 · 變更請重開</small></div></div><button id="settings-open" class="settings-button">交易參數</button><button id="login-open" class="account-button">登入與行情</button><button id="review-open" class="quiet">紀錄回看</button><button id="help-open" class="quiet">說明</button><button id="shutdown" class="danger-outline">結束程式</button></div>
+</header>
+<main>
+  <section class="status-bar" aria-label="系統狀態"><span id="connection-label" class="status-dot">正在連接工作台</span><span id="quote-availability" role="status" hidden></span><span id="market-date"></span><strong id="market-time">—</strong><span id="source-label"></span><span id="run-label" class="run-id"></span><div class="status-actions"><button id="quote-warning" class="text-button has-alerts" hidden></button><button id="system-messages-open" class="text-button">系統訊息 <span id="system-message-count" class="count" hidden>0</span></button><button id="reconcile" class="activity-action">核對委託與庫存</button></div></section>
+  <div class="notification-stack" aria-label="操作與狀態提示">
+    <section id="monitoring-warning" class="monitoring-warning" role="alert" hidden><div><strong id="monitoring-warning-title">自動出場尚未啟動</strong><span id="monitoring-warning-detail"></span></div><button id="monitoring-resume">重新確認帳號與帳務</button></section>
+    <section id="shutdown-notice" class="monitoring-warning" role="alert" hidden><div><strong>上次結束後需要核對</strong><span id="shutdown-notice-detail"></span></div><button id="shutdown-notice-dismiss">知道了</button></section>
+    <p id="inventory-warning" class="position-warning" role="status" hidden></p>
+    <section id="activity" class="activity-bar" hidden><span id="activity-icon" class="status-dot" aria-hidden="true"></span><div class="activity-copy" role="status" aria-live="polite"><strong id="activity-title">正在載入交易狀態</strong><span id="activity-detail">讀取帳本、委託與庫存</span><time id="activity-elapsed"></time><button id="activity-login" class="text-button" hidden>開啟登入與行情 →</button></div><button id="activity-dismiss" class="notice-close" aria-label="收起狀態提示" title="收起提示，狀態仍可在上方查看">×</button></section>
+    <div id="message" hidden><span id="message-text" role="status" aria-live="polite"></span><button id="message-dismiss" class="notice-close" aria-label="關閉通知" title="關閉通知">×</button></div>
+    <section id="simulation-exit-notice" class="monitoring-warning" hidden><div role="alert"><strong id="simulation-exit-title"></strong><span id="simulation-exit-detail"></span></div><button id="simulation-exit-dismiss">關閉提示</button></section>
+    <div id="pending-entries" class="pending-entries"></div>
+  </div>
+  <section class="metrics" aria-label="損益與部位"><div><span>未實現淨損益試算</span><strong id="unrealized">$0</strong><small id="unrealized-basis"></small></div><div id="realized-metric"><span>已實現淨損益試算</span><strong id="realized">$0</strong></div><div><span id="position-count-label">持有部位 / 已了結</span><strong id="position-count">0 / 0</strong></div></section>
+  <div class="workspace">
+    <aside id="entry-panel" class="entry-panel panel" aria-label="新增進場委託">
+      <div class="panel-heading"><h2>新增進場委託</h2><span class="subtle">一般股票 · 整股</span></div>
+      <form id="open-form">
+        <div class="symbol-heading"><label for="symbol">股票</label><button id="watch-open" type="button" class="text-button">股票清單 ↗</button></div><select id="symbol"><option value="2330">2330 台積電</option><option value="2317">2317 鴻海</option><option value="2454">2454 聯發科</option></select>
+        <p id="symbol-eligibility" class="eligibility-label"></p><div class="quote-line"><span>最新價</span><strong id="quote-price">—</strong><span id="quote-state"></span></div>
+        <div class="two-fields"><label>當沖類型<select id="daytrade-type"><option value="cash">現股當沖</option><option value="credit">資券當沖</option></select></label><label>進場方向<select id="side"><option value="LONG">做多 · 現股買進</option><option value="SHORT">做空 · 當沖先賣</option></select></label></div>
+        <div class="two-fields"><label>價格方式<select id="price-type"><option value="LMT">限價</option><option value="MKT">市價</option><option value="LimitUp">漲停價</option><option value="LimitDown">跌停價</option><option value="Reference">平盤價</option></select></label><label>委託效期<select id="entry-tif"><option value="ROD">ROD · 當日有效</option><option value="IOC">IOC · 餘量取消</option><option value="FOK">FOK · 全成或全取消</option></select></label></div><div class="two-fields"><label>委託張數<input id="lots" type="number" min="1" step="1" value="1" required></label><label><span id="price-label">進場限價</span><input id="price" type="number" min="0.01" step="any" value="100" required></label></div>
+        <div class="target-preview"><div><span>淨停利目標</span><strong id="take-price">—</strong></div><div><span>最早保護觸發</span><strong id="stop-price">—</strong></div></div>
+        <p id="price-range" class="hint"></p>
+        <button type="submit" id="open-submit" class="primary full-width">送出模擬進場委託</button>
+        <p class="hint">出場由停利、停損與時間規則處理。可透過其他平台手動平倉，工作台會依成交回報更新部位。</p>
+      </form>
+      <div class="entry-config"><button id="settings-summary-open" class="text-button">交易參數 ↗</button><p id="config-summary"></p></div>
+    </aside>
+    <section class="position-panel panel" aria-label="部位監控">
+      <div class="panel-heading"><h2>持有部位 <span id="active-count" class="count">0</span></h2><div class="canvas-actions"><span class="subtle" title="游標停在一顆泡泡上時，該泡泡會暫停漂移，方便點選。">大小隨損益變化 · 點泡泡看明細</span><div class="view-switch" aria-label="部位顯示方式"><button id="view-bubbles" class="selected" aria-pressed="true">泡泡</button><button id="view-table" aria-pressed="false">列表</button></div><button id="canvas-expand" class="canvas-expand" aria-expanded="false" aria-controls="bubbles positions-table">放大畫布</button></div></div>
+      <details id="simulation-exit-history" class="system-current" hidden><summary>模擬出場紀錄 <span id="simulation-exit-count"></span></summary><p id="simulation-inventory" class="hint"></p><ul id="simulation-exit-rows"></ul></details>
+      <div id="bubbles" class="bubble-garden"><div id="empty-state" class="empty-state"><span class="empty-grid" aria-hidden="true">◌</span><h3>目前沒有持有部位</h3><p>成交確認後會顯示剩餘股數、損益與出場狀態。</p></div></div>
+      <div id="positions-table" class="table-scroll" hidden><table><thead><tr><th>股票 / 方向</th><th>剩餘股數</th><th>進場均價 / 成交價</th><th>淨損益試算</th><th>出場狀態</th></tr></thead><tbody id="positions"></tbody></table></div>
+      <div class="market-toolbar"><span id="market-running" class="status-dot">行情已暫停</span><button id="play-button">啟動行情</button><button id="step-button">下一筆</button><button id="tools-open" class="text-button">行情與測試工具 ↗</button></div>
+      <progress id="replay-progress" max="100" value="0" aria-label="行情進度"></progress>
+    </section>
+  </div>
+  <section class="records panel"><div class="records-heading"><nav class="record-tabs" aria-label="交易紀錄"><button data-record="order-panel" class="selected">委託 <span id="order-count" class="count">0</span></button><button data-record="history-panel">成交了結</button><button data-record="event-panel">系統訊息</button></nav><button id="export" class="text-button">匯出帳本 ↓</button></div>
+    <div id="order-panel" class="record-panel table-scroll"><table><thead><tr><th>股票</th><th>用途</th><th>買賣</th><th>委託 / 成交股數</th><th>價格 / 效期</th><th>委託狀態</th><th>操作</th></tr></thead><tbody id="orders"></tbody></table></div>
+    <div id="history-panel" class="record-panel table-scroll" hidden><table><thead><tr><th>股票 / 方向</th><th>已平股數</th><th>進場均價</th><th>出場均價</th><th>已實現淨損益試算</th><th>狀態</th></tr></thead><tbody id="history"></tbody></table></div>
+    <div id="event-panel" class="record-panel" hidden><section class="system-current"><h3>目前運作狀態</h3><p id="system-current-status"></p></section><section id="quote-diagnostics" class="system-current" hidden><h3>行情診斷</h3><p id="quote-channel-status"></p><div class="table-scroll"><table><thead><tr><th>標的</th><th>訂閱</th><th>最近收到封包</th><th>最近採用成交</th><th>最近拒收</th></tr></thead><tbody id="quote-diagnostics-rows"></tbody></table></div></section><section id="alerts-section" class="system-alerts" hidden><div class="section-heading"><h3>需留意的系統訊息</h3><span class="subtle">保留原始發生時間</span></div><p class="hint">這裡保留恢復、核對及紀錄異常等警示事件；目前狀態請以上方連線與交易狀態為準。</p><div id="alerts"></div></section><div class="event-heading"><h3>活動紀錄</h3><p class="hint">依時間查看操作、委託與狀態變化。</p></div><ol id="events" class="event-list"></ol></div>
+  </section>
+  <section id="broker-reports" class="broker-reports panel" hidden>
+    <div class="report-toolbar"><div><h2>券商委託與成交回報</h2><p id="report-status" class="hint">選定證券帳號後自動更新。</p></div><button id="query-reports" class="primary">重新確認回報</button></div>
+    <div class="report-filters"><label>回報種類<select id="report-kind"><option value="orders">委託回報</option><option value="fills">成交回報</option></select></label><label>股票篩選<input id="report-symbol" maxlength="6" placeholder="全部股票"></label><span id="report-count" class="hint"></span></div>
+    <p class="hint report-note">顯示選定帳號的券商回報，包含手機與其他平台。當日符合資格的整股成交會納入泡泡監控；反向成交先沖銷已監控部位。委託受理不代表成交。</p>
+    <div class="table-scroll"><table><thead><tr><th>回報時間</th><th>委託單號</th><th>股票／買賣</th><th>價格</th><th>數量／單位</th><th>條件／效期</th><th>回報內容</th></tr></thead><tbody id="report-rows"></tbody></table></div>
+  </section>
+  <section id="working-panel" class="broker-reports panel" hidden>
+    <div class="report-toolbar"><div><h2>在途委託</h2><p id="working-status" class="hint">讀取尚未了結的委託及剩餘量。</p></div><button id="working-refresh" class="primary">更新委託</button></div>
+    <p id="working-note" class="hint report-note"></p>
+    <div class="table-scroll"><table><thead><tr><th>原單號／來源</th><th>股票／買賣</th><th>委託／成交／剩餘 股</th><th>價格／效期</th><th>狀態</th><th>操作</th></tr></thead><tbody id="working-rows"></tbody></table></div>
+    <div class="control-history"><h3>最近的委託操作</h3><ol id="control-results" class="event-list"></ol></div>
+  </section>
+  <section id="showcase-panel" class="showcase-panel showcase-paused" aria-label="純放映展示" hidden>
+<header class="showcase-header">
+    <div class="showcase-brand"><span class="showcase-mark" aria-hidden="true">S<span>p</span></span><div><p>SUPERPY / SHOWCASE</p><h1>部位動態，一目了然。</h1></div></div>
+    <div class="showcase-header-actions"><span class="showcase-badge">純放映展示 · 合成資料</span><button id="showcase-return">← 返回工作台</button></div>
+  </header>
+  <div class="showcase-main">
+    <section class="showcase-scoreboard" aria-label="展示摘要">
+      <div><span>持有部位</span><strong id="showcase-active">0</strong></div>
+      <div><span>成交進場</span><strong id="showcase-filled">0 <small>筆</small></strong></div>
+      <div><span>成交出場</span><strong id="showcase-closed">0 <small>筆</small></strong></div>
+      <div><span>未實現損益試算</span><strong id="showcase-unrealized">$0</strong></div>
+      <div><span>已實現損益試算</span><strong id="showcase-realized">$0</strong></div>
+      <div class="showcase-clock"><span>示意時間</span><strong id="showcase-clock">09:00:00</strong></div>
+    </section>
+    <section class="showcase-stage" aria-label="泡泡部位放映画面">
+      <div class="showcase-stage-label"><span><i aria-hidden="true"></i> 部位監控</span><span><span id="showcase-price-reference">起始價參考最近收盤；後續為合成行情</span></span></div>
+      <div id="showcase-aquarium" class="bubble-garden"></div>
+      <div id="showcase-cover" class="showcase-cover">
+        <span class="showcase-cover-kicker">90 SECONDS / 一段部位的旅程</span>
+        <h2 id="showcase-cover-title">從一筆成交，到從容出場。</h2>
+        <p id="showcase-cover-copy">看泡泡隨成交進出場，以及現價與損益如何變動。</p>
+        <button id="showcase-start" class="showcase-primary">▶ 開始放映</button>
+        <span class="showcase-cover-note">僅供放映，無交易操作</span>
+      </div>
+      <div id="showcase-receipt" class="showcase-receipt" role="status" aria-live="polite" hidden><span id="showcase-receipt-kind"></span><strong id="showcase-receipt-copy"></strong></div>
+      <div id="showcase-exits" class="showcase-exits" aria-label="最近的示意出場"></div>
+    </section>
+    <section class="showcase-narration" aria-label="步驟旁白" aria-live="polite" aria-atomic="true">
+      <span id="showcase-step" class="showcase-step">放映導覽</span><div><h2 id="showcase-caption-title">跟著成交回報，看部位進場與出場。</h2><p id="showcase-caption"></p></div>
+    </section>
+    <footer class="showcase-player">
+      <div class="showcase-controls">
+        <button id="showcase-play" class="showcase-primary">▶ 開始放映</button>
+        <button id="showcase-restart">↻ 重新播放</button>
+        <div class="showcase-speed">
+          <label for="showcase-speed">播放速度</label>
+          <select id="showcase-speed">
+            <option value="0.8">0.8x</option>
+            <option value="1" selected>1x</option>
+            <option value="1.2">1.2x</option>
+            <option value="1.5">1.5x</option>
+            <option value="2">2x</option>
+          </select>
+        </div>
+        <button id="showcase-fullscreen" aria-pressed="false">⛶ 全螢幕</button>
+        <span id="showcase-control-note" role="status"></span>
+      </div>
+      <div class="showcase-timeline"><div class="showcase-timeline-labels"><span id="showcase-playback-state">準備放映</span><span><time id="showcase-elapsed">00:00</time> / 01:30</span></div><progress id="showcase-progress" max="90" value="0" aria-label="展示進度"></progress><div class="showcase-chapters"><span>01 成交回報</span><span>02 出入場交錯</span><span>03 完成出場</span></div></div>
+      <p class="showcase-disclosure">成交及後續行情皆為合成資料，損益僅供試算；本區無交易操作。原工作台既有監控維持原狀。</p>
+    </footer>
+  </div>
+</section>
+  <footer class="workspace-footer"><strong id="execution-label">本機模擬 · 不會送至券商</strong><span id="execution-note">本機模擬，不會送至券商。</span><span>損益依設定費率試算，未含最低費用、逐筆取整與市場衝擊。</span></footer>
+</main>
+<dialog id="login-dialog" class="login-dialog"><button class="dialog-close" data-close="login-dialog" aria-label="關閉">×</button><h2>登入與即時行情</h2><p id="login-description" class="hint">登入後可接收原始即時行情；交易模式於啟動時選定，本次執行期間固定。</p><div id="login-feedback" class="login-feedback" role="status" aria-live="polite" hidden></div><div class="login-grid"><section><p id="login-signed-in" class="login-success" hidden>登入驗證已完成，請在下方選擇證券帳號。</p><form id="login-form" autocomplete="off"><label>券商環境<select id="login-environment"><option value="production" selected>正式環境 · 實際帳號</option><option value="test">測試環境 · 介面與回報確認</option></select></label><label>身分證字號<input id="person-id" autocomplete="off" spellcheck="false" required maxlength="20"></label><label>登入密碼<input id="login-password" type="password" autocomplete="off" required></label><button id="login-submit" class="primary full-width" type="submit">登入並驗證憑證</button></form><div id="account-selection" class="account-selection"><label>證券帳號<select id="account-select"><option value="">請先登入</option></select></label><button id="account-confirm" class="primary full-width">確認帳號並接收行情</button></div><p id="no-securities" class="login-success" hidden></p><button id="quote-login" class="primary full-width" hidden>重新準備行情連線</button><div class="dialog-actions"><button id="mode-offline">使用離線帳本</button><button id="logout-button">登出</button></div><p class="hint">登入資料只保留於本次程式執行期間，不寫入帳本或設定檔。關閉程式會登出。</p></section><section class="login-progress"><div class="login-progress-heading"><h3 id="login-stage">尚未登入</h3><time id="login-elapsed"></time></div><p id="login-stage-detail" class="hint">開始登入後，會持續顯示目前步驟與等待時間。</p><p id="login-account" class="hint"></p><ol id="login-output" class="login-output" aria-live="polite"><li>登入、憑證驗證與行情訂閱的進度會顯示在這裡。</li></ol></section></div><p class="hint">測試環境用來確認送單與回報，與真實市場成交情況不同。本機模擬則在電腦內撮合，不送出券商委託。</p></dialog>
+
+<dialog id="watch-dialog" class="watch-dialog"><button class="dialog-close" data-close="watch-dialog" aria-label="關閉">×</button><h2>股票清單與行情訂閱</h2><p id="watch-count" class="hint"></p><p id="watch-feedback" class="hint" role="status"></p><form id="watch-form" class="watch-add"><label>股票代號<input id="watch-symbol" inputmode="numeric" pattern="[1-9][0-9]{3}" maxlength="4" required placeholder="例如 2330"></label><button id="watch-add" class="primary" type="submit">驗證並新增訂閱</button></form><div class="table-scroll"><table><thead><tr><th>股票</th><th>商品資格</th><th>訂閱／行情</th><th>操作</th></tr></thead><tbody id="watch-rows"></tbody></table></div><p class="hint">只接受券商商品清單內的一般整股股票，最多 50 檔。有部位或未結委託時，需保留行情供出場監控。</p></dialog>
+<dialog id="initial-mode-dialog" class="initial-mode-dialog" aria-labelledby="initial-mode-title" aria-describedby="initial-mode-description">
+  <div class="mode-theme-row">
+    <p class="mode-eyebrow">開始使用交易工作台</p>
+    <label class="mode-theme-switch">
+      <span>預設外觀</span>
+      <input id="caishen-theme" type="checkbox" role="switch" aria-label="Q 版財神爺主題" autocomplete="off">
+      <span>Q 版財神爺</span>
+    </label>
+  </div>
+  <div class="mode-introduction">
+    <h2 id="initial-mode-title" tabindex="-1" autofocus>選擇本次啟動模式</h2>
+    <p id="initial-mode-description" class="mode-intro">先選擇操作方式。模式會固定至本次程式結束，如需變更，請重新啟動。</p>
+  </div>
+  <div class="mode-choices">
+    <button id="choose-hybrid" class="choice-paper"><span class="mode-card-top"><span class="mode-glyph" data-mode="paper" aria-hidden="true"></span><span class="mode-category">券商帳務唯讀</span></span><strong>真實部位・模擬出場</strong><small>登入後監控真實成交與庫存。<br>觸發出場只寫入本機帳本。</small><span class="mode-card-action">使用模擬出場 <span aria-hidden="true">→</span></span></button>
+    <button id="choose-paper" class="choice-paper"><span class="mode-card-top"><span class="mode-glyph" data-mode="paper" aria-hidden="true"></span><span class="mode-category">本機撮合</span></span><strong>本機演練</strong><small>使用即時行情或回放資料，在本機演練進出場。</small><span class="mode-card-action">使用本機演練 <span aria-hidden="true">→</span></span></button>
+    <button id="choose-broker" class="choice-broker"><span class="mode-card-top"><span class="mode-glyph" data-mode="broker" aria-hidden="true"></span><span class="mode-category">券商委託</span></span><strong>實單模式</strong><small>監控帳戶當日現股與資券整股成交。<br>正式環境會自動送出出場委託。</small><span class="mode-card-action">使用實單模式 <span aria-hidden="true">→</span></span></button>
+  </div>
+  <p id="initial-mode-error" class="hint" role="status"></p>
+  <div class="mode-dialog-footer"><p class="hint">各模式獨立記帳。結束程式會停止監控。</p><button id="initial-mode-showcase" class="text-button">先看 90 秒展示 ↗</button><button id="initial-mode-exit" class="text-button">結束程式</button></div>
+</dialog>
+<dialog id="unit-dialog"><button class="dialog-close" data-close="unit-dialog" aria-label="關閉">×</button><h2 id="unit-title"></h2><div id="unit-detail"></div><p class="hint">手動平倉可透過其他平台，成交回報確認後會更新部位。</p></dialog>
+<dialog id="order-control-dialog" aria-labelledby="order-control-title"><button class="dialog-close" data-close="order-control-dialog" aria-label="關閉">×</button><h2 id="order-control-title">委託操作</h2><p id="order-control-detail"></p><form id="order-control-form"><label id="order-control-price-label">新的限價<input id="order-control-price" type="number" step="any" min="0.01"></label><label id="order-takeover-label" class="takeover-check" hidden><input id="order-takeover" type="checkbox">確認改由人工管理剩餘部位，停止這筆部位的自動出場。</label><p id="order-control-note" class="hint"></p><button id="order-control-submit" type="submit" class="primary full-width">確認送出</button></form></dialog>
+<dialog id="review-dialog" class="wide-dialog review-paused" aria-labelledby="review-title">
+  <header class="review-heading">
+    <div><span id="review-badge" class="review-badge">歷史回放 · 唯讀</span><h2 id="review-title">紀錄回看</h2></div>
+    <button type="button" data-close="review-dialog">返回工作台</button>
+  </header>
+  <div class="review-body">
+  <div class="review-controls">
+    <label>錄製日期<select id="review-day"></select></label>
+    <label>本機帳本<select id="review-book"></select></label>
+    <button id="review-refresh" type="button">更新紀錄</button>
+  </div>
+  <p id="review-summary" class="hint" role="status"></p>
+  <input id="review-slider" type="range" aria-label="回看進度" min="0" max="0" value="0" disabled>
+  <div class="review-controls">
+    <label>跳到事件<select id="review-filter"><option value="all">所有事件</option><option value="trigger">觸價</option><option value="send">送單指令</option><option value="cancel">撤單指令</option><option value="fill">成交</option><option value="report">委託回報</option></select></label>
+    <button id="review-prev" type="button" disabled>上一筆</button>
+    <button id="review-play" class="primary" type="button" disabled>播放</button>
+    <button id="review-next" type="button" disabled>下一筆</button>
+    <label>播放速度<select id="review-speed"><option value="1">1 倍</option><option value="30">30 倍</option><option value="120" selected>120 倍</option><option value="600">600 倍</option></select></label>
+  </div>
+  <div class="review-moment"><span>回放時點</span><time id="review-at">—</time><p id="review-event"></p></div>
+  <nav class="desk-nav review-tabs" role="tablist" aria-label="歷史回放視角">
+    <button id="review-tab-positions" type="button" role="tab" aria-selected="true" aria-controls="review-panel-positions" class="selected">部位監控</button>
+    <button id="review-tab-working" type="button" role="tab" aria-selected="false" aria-controls="review-panel-working" tabindex="-1">在途委託</button>
+    <button id="review-tab-ledger" type="button" role="tab" aria-selected="false" aria-controls="review-panel-ledger" tabindex="-1">帳本與紀錄</button>
+    <button id="review-tab-reports" type="button" role="tab" aria-selected="false" aria-controls="review-panel-reports" tabindex="-1">券商回報</button>
+  </nav>
+  <p id="review-gap" class="position-warning" hidden>這個回放時點之前有紀錄缺口，可能影響資料完整性。</p>
+  <section id="review-panel-positions" class="review-board" role="tabpanel" aria-labelledby="review-tab-positions">
+    <header class="review-board-head">
+      <div><span>持有部位</span><strong id="review-count">—</strong></div>
+      <div><span>未實現價差試算</span><strong id="review-pnl">—</strong></div>
+      <div class="view-switch" aria-label="歷史部位檢視">
+        <button id="review-view-bubbles" type="button" aria-pressed="true" class="selected">泡泡</button>
+        <button id="review-view-table" type="button" aria-pressed="false">列表</button>
+      </div>
+    </header>
+    <div id="review-aquarium" class="bubble-garden">
+      <div id="review-empty" class="empty-state"><h3>此時尚無已記錄部位</h3></div>
+    </div>
+    <div id="review-table" class="table-scroll" hidden><table><thead><tr><th>股票／方向</th><th>平均成本</th><th>已開／已平 股</th><th>剩餘 股</th><th>出場狀態</th></tr></thead><tbody id="review-units"></tbody></table></div>
+    <div id="review-detail" class="review-detail" hidden><strong></strong><span class="hint"></span></div>
+    <div id="review-quotes" class="hint review-quotes"></div>
+  </section>
+  <section id="review-panel-working" class="review-board review-data-panel" role="tabpanel" aria-labelledby="review-tab-working" hidden>
+    <p id="review-working-source" class="hint"></p>
+    <div class="table-scroll"><table><thead><tr><th>原單號／來源</th><th>股票／買賣</th><th>委託／成交／剩餘 股</th><th>價格／效期</th><th>狀態</th></tr></thead><tbody id="review-working-rows"></tbody></table></div>
+    <h3>最近的委託操作</h3>
+    <div class="table-scroll"><table><thead><tr><th>時間</th><th>股票</th><th>原單號</th><th>操作</th><th>狀態</th></tr></thead><tbody id="review-control-rows"></tbody></table></div>
+  </section>
+  <section id="review-panel-ledger" class="review-board review-data-panel" role="tabpanel" aria-labelledby="review-tab-ledger" hidden>
+    <nav class="record-tabs" aria-label="歷史帳本視角">
+      <button type="button" data-review-record="orders" aria-pressed="true" class="selected">委託</button>
+      <button type="button" data-review-record="closed" aria-pressed="false">成交了結</button>
+      <button type="button" data-review-record="activity" aria-pressed="false">系統訊息</button>
+    </nav>
+    <div id="review-ledger-panel-orders" class="table-scroll"><table><thead><tr><th>股票</th><th>原單號</th><th>用途</th><th>買賣</th><th>委託／成交 股</th><th>價格／效期</th><th>委託狀態</th></tr></thead><tbody id="review-ledger-orders"></tbody></table></div>
+    <div id="review-ledger-panel-closed" class="table-scroll" hidden><table><thead><tr><th>股票／方向</th><th>已平股數</th><th>進場均價</th><th>出場均價</th><th>已實現淨損益試算</th><th>狀態</th></tr></thead><tbody id="review-ledger-closed"></tbody></table></div>
+    <div id="review-ledger-panel-activity" class="table-scroll" hidden><table><thead><tr><th>時間</th><th>股票</th><th>最近 120 筆系統訊息</th></tr></thead><tbody id="review-ledger-activity"></tbody></table></div>
+  </section>
+  <section id="review-panel-reports" class="review-board review-data-panel" role="tabpanel" aria-labelledby="review-tab-reports" hidden>
+    <p id="review-report-source" class="hint"></p>
+    <div class="review-controls">
+      <label>回報種類<select id="review-report-kind"><option value="orders">委託回報</option><option value="fills">成交回報</option></select></label>
+      <label>股票篩選<input id="review-report-symbol" maxlength="6" placeholder="全部股票"></label>
+      <span id="review-report-count" class="hint"></span>
+    </div>
+    <div class="table-scroll"><table><thead><tr><th>回報時間</th><th>委託單號</th><th>股票／買賣</th><th>價格</th><th>數量／單位</th><th>條件／效期</th><th>回報內容</th></tr></thead><tbody id="review-report-rows"></tbody></table></div>
+  </section>
+  <details class="review-import"><summary>匯入其他紀錄</summary><label>選取 JSONL<input id="review-file" type="file" accept=".jsonl"></label></details>
+  </div>
+</dialog>
+<dialog id="settings-dialog"><button class="dialog-close" data-close="settings-dialog" aria-label="關閉">×</button><h2>交易參數</h2>
+  <form id="schedule-form">
+    <h3>進出場時間（台北時間）</h3>
+    <div class="two-fields"><label>最後進場時間<input id="entry-cutoff" type="time" value="13:15:00" min="09:00:00" max="13:29:59" step="1" required></label><label>尾盤出場時間<input id="force-time" type="time" value="13:20:00" min="09:00:00" max="13:25:00" step="1" required></label></div>
+    <p class="hint">尾盤出場最晚可設 13:25:00。13:25 前用最佳一檔出場，13:25 交接後按已核對餘量補掛最後一盤停板限價 ROD。</p>
+    <p id="legacy-exit-schedule" class="hint" hidden></p>
+    <p id="schedule-error" class="login-feedback error" role="alert" hidden></p>
+    <button class="primary full-width" type="submit">儲存進出場時間</button>
+  </form>
+  <form id="exit-reprice-form">
+    <h3>出場重掛</h3>
+    <label>停利／停損／限定時間出場等待秒數<input id="exit-reprice-seconds" type="number" min="1" step="1" value="30" required></label>
+    <p class="hint">停利逾時後重新監控觸價，停損重新掃價。13:25 前的限定時間出場同價續掛，異價才撤換。最後一盤停板單留場等撮合。</p>
+    <button class="primary full-width" type="submit">儲存至目前帳本</button>
+  </form>
+  <form id="settings-form">
+    <h3>停利停損與費率</h3><p id="settings-apply-note" class="hint">下列參數套用至新帳本，原帳本與未完成狀態保留。</p>
+    <div class="two-fields"><label>淨停利 %<input id="tp-percent" value="3.2" type="number" step="0.1" min="0"></label><label>淨停損 %<input id="sl-percent" value="2.8" type="number" step="0.1" min="0" max="99"></label></div>
+    <div class="two-fields"><label>每邊手續費率<input id="fee" value="0.000285" type="number" min="0" step="0.000001"></label><label>賣出稅率<input id="tax" value="0.0015" type="number" min="0" step="0.0001"></label></div>
+    <label>借券成本率<input id="borrow" value="0" type="number" min="0" step="0.0001"></label>
+    <label>停板前保護距離（檔）<input id="guard-ticks" type="number" min="1" max="100" step="1" value="3" required></label>
+    <p class="hint">多單防跌停，空單防漲停。正式整股成交觸及保護價後優先送市價 ROD；只收限價時以停板價掛限價 ROD。</p>
+    <details><summary>工作台進場額度</summary><label>每日累計開倉預占上限<input id="daily-limit" value="10000000" type="number" min="0" step="1" required></label><p class="hint">僅檢核工作台進場及相關改價。外部成交照常納管出場。</p></details>
+    <button id="settings-apply" class="primary full-width" type="submit">確認參數並建立新帳本</button>
+  </form>
+</dialog>
+<dialog id="schedule-adjustment" aria-labelledby="schedule-adjustment-title"><h2 id="schedule-adjustment-title">最後進場時間已調整</h2><p id="schedule-adjustment-text"></p><div class="dialog-actions"><button class="primary" data-close="schedule-adjustment" autofocus>知道了</button></div></dialog>
+<dialog id="tools-dialog" class="wide-dialog"><button class="dialog-close" data-close="tools-dialog" aria-label="關閉">×</button><h2>行情與測試工具</h2><p class="hint">本區提供離線驗證。測試連線與商品資格都不代表券商實際狀態。</p><div class="tools-grid">
+  <section><h3>行情來源</h3><label>回放速度<select id="speed"><option value="1">1 倍</option><option value="54" selected>54 倍</option><option value="300">300 倍</option><option value="3000">3000 倍</option></select></label><label>推進至市場時間<input id="seek-time" type="time" step="1" value="13:25:05"></label><button id="seek-submit">向前推進</button><div class="tool-divider"></div><label>自備 CSV 行情<input id="csv-file" type="file" accept=".csv,text/csv"></label><p class="hint">欄位 at,symbol,price；時間含時區、單一日期，一般股限目前商品清單。</p><button id="csv-import">匯入並建立新帳本</button><button id="new-run" class="full-width">使用預設行情建立新帳本</button></section>
+  <section><h3>手動行情</h3><label>最新成交價<input id="quote-last" type="number" step="any" min="0.01" value="100"></label><div class="two-fields"><label>最佳買價<input id="quote-bid" type="number" step="any" min="0" value="100"></label><label>最佳賣價<input id="quote-ask" type="number" step="any" min="0" value="100"></label></div><div class="two-fields"><label>買檔量 股<input id="bid-size" type="number" min="0" step="1000" value="100000"></label><label>賣檔量 股<input id="ask-size" type="number" min="0" step="1000" value="100000"></label></div><label>單筆成交量 股<input id="trade-size" type="number" min="0" step="1000" value="1000"></label><button id="quote-submit">更新目前股票行情</button></section>
+  <section><h3>異常情境</h3><label>下筆本機委託<select id="fault-kind"><option value="partial">部分成交</option><option value="delay">延遲 3 個市場秒</option><option value="reject">拒單</option><option value="unknown">回報遺失</option><option value="duplicate">重複成交回報</option><option value="cancel_unknown">下次撤單結果不明</option><option value="clear">清除設定</option></select></label><button id="fault-submit">套用目前股票</button><div class="tool-divider"></div><button id="disconnect" class="full-width">短暫斷線後自動恢復</button><button id="reconnect" class="full-width">立即恢復本機通道</button><p class="hint">自動恢復訂閱及核對，等待新的成交後續跑；未知委託不重送。</p></section>
+  <section><h3>資料紀錄與回放</h3><p id="recording-status" class="hint"></p><button id="recording-export">匯出行情與操作紀錄</button><label>載入已結束的紀錄<input id="recording-file" type="file" accept=".jsonl"></label><button id="recording-import">建立行情回放帳本</button><p class="hint">保留行情、觸發、委託及部位紀錄；回放使用新的本機帳本，不重送舊單。</p></section>
+  <section><h3>既有庫存基準</h3><p class="hint">在第一筆交易前設定。本機示範採既有庫存與當沖分帳。</p><label>原有整股 股<input id="baseline-shares" type="number" min="0" step="1000" value="2000"></label><label>零股 股<input id="odd-shares" type="number" min="0" max="999" step="1" value="500"></label><button id="holdings-submit">保留為非策略庫存</button><p id="holdings-status" class="hint"></p></section>
+  <section><h3>行情類型</h3><label>手動行情來源<select id="quote-type"><option value="trade">實際成交</option><option value="indicative">試撮價格</option><option value="book">委買賣更新</option><option value="odd">零股成交</option></select></label><p class="hint">試撮、委買賣與零股留存於紀錄，不觸發本策略。上方手動行情按鈕使用此類型。</p><p id="engine-status" class="hint"></p></section>
+</div></dialog>
+<dialog id="help-dialog"><button class="dialog-close" data-close="help-dialog" aria-label="關閉">×</button><h2>工作台資訊</h2><p>泡泡是部位監控主畫面；「新增進場委託」可隨時展開或收起。模擬與實單在啟動時選定，分開記帳，本次執行期間固定。</p><p>實單模式以選定帳號的當日成交回報為依據，涵蓋手機等其他平台的一般股票整股成交。現股和信用部位各自核對。同標的同交易別、同向成交合併為一個持倉週期，以剩餘部位均價重算目標；全部平倉後重新進場會開新週期。反向成交先抵銷，只有超出量新增反向部位；既有庫存隔離保留。委託、成交與庫存不符時，保留原單並自動補查。</p><p>「在途委託」可查詢尚未了結的原單、改價及撤單；操作送出後仍須等待券商確認。撤銷系統出場單會改為人工接手，畫面會先說明影響。</p><p>資券當沖只配對融資買與融券賣。零股、ETF、盤後與例外時段不在目前範圍。跨平台回報覆蓋、帳戶權限及真實成交須於實際環境驗證。</p><p>右上角關閉或「結束程式」會先確認，再保存帳本、登出及停止引擎。瀏覽器模式關閉分頁不會停止服務。結束程式不會代為撤單或平倉；極限價 ROD 仍可能不成交。</p></dialog>
+<dialog id="shutdown-dialog"><h2>結束交易工作台？</h2><p>將停止行情與策略評估並嘗試保存帳本。若清理卡住，程式會留下最後已知狀態後退出。</p><div id="shutdown-impact" class="shutdown-impact">正在核對目前狀態…</div><p class="hint">不會代為撤單或平倉。重新啟動後先核對原委託與庫存。</p><div class="dialog-actions"><button id="shutdown-cancel">繼續使用</button><button id="shutdown-confirm" class="danger">保存並結束程式</button></div></dialog>
+<section id="shutdown-screen" class="shutdown-screen" hidden aria-live="polite"><div class="shutdown-card"><span id="shutdown-icon" class="spinner large" aria-hidden="true"></span><p class="eyebrow">TRADING DESK</p><h1 id="shutdown-title">正在結束工作台</h1><p id="shutdown-stage">停止接收新操作</p><ol id="shutdown-steps"></ol><p id="shutdown-note" class="hint">請保留此頁，等待程式確認結束。</p><div id="shutdown-recovery" hidden><button id="shutdown-retry">再次要求結束</button><button id="shutdown-window-close">關閉視窗或分頁</button><button id="shutdown-return">返回狀態畫面</button></div></div></section>
+</body></html>
