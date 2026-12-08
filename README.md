@@ -8,11 +8,11 @@
 
 ## 三步開始
 
-1. [下載日內出場雷達](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.1/Exit-Radar-0.7.1.zip)，完整解壓到可寫入的本機資料夾。
-2. 雙擊 **`start.vbs`**，首次會自動準備執行環境，完成後開啟工作台。
+1. [下載日內出場雷達](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.2/Exit-Radar-0.7.2.zip)，完整解壓到可寫入的本機資料夾。
+2. 雙擊 **`start.cmd`**。首次會自動準備專用 Python，完成後在預設瀏覽器開啟工作台。
 3. 按 **「先看 90 秒展示」**，看懂進場、部位變化與出場流程；想自己操作，再選 **「本機演練」**。
 
-首次準備需要網路。若啟動腳本被 Windows 政策阻擋，可使用下方的[瀏覽器入口](#瀏覽器入口)。[版本下載與更新說明](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases)
+首次準備需要網路，之後會沿用已準備好的 Python。90 秒展示與本機演練可離線使用。[版本下載與更新說明](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases)
 
 ## 不登入，先看一遍完整操作
 
@@ -46,7 +46,9 @@
 
 ## 安裝、更新與結束程式
 
-桌面入口以 **Windows 11 x64** 為目標。完整解壓後執行 `start.vbs`，首次準備環境，後續沿用已確認的環境。
+主要入口為 **Windows 11 x64** 的 `start.cmd`。它會從 Python 官網下載約 11 MB 的 Python 3.13.17，驗證 SHA-256，放進 `%LOCALAPPDATA%\KGIExitRadar` 的私人目錄。雙擊同一份程式會喚回原工作台；啟動器會自動選擇可用的本機連接埠。
+
+使用券商行情或交易時，在登入畫面按 **「準備券商元件」** 安裝鎖定版本的 SuperPy。畫面會顯示進度，準備成功後再由你登入。這個步驟不會送出登入或委託。
 
 **更新前先正常結束程式並保留原帳本。** 啟動新版後，登入原帳號並完成核對，再恢復監控。使用瀏覽器時，請按工作台的「結束程式」完成收尾，關閉分頁不會停止後端服務。
 
@@ -65,13 +67,13 @@ uv run --locked --python 3.13.5 python -B -X utf8 run.py --open
 ```
 
 <details>
-<summary>首次準備與啟動問題</summary>
+<summary>Windows 啟動問題與舊桌面入口</summary>
 
-桌面準備程序會核對固定版本 uv 與 WebView2 的 SHA-256，透過 uv 安裝 Python 3.13.5 與鎖定套件，包含 `kgisuperpy 2.1.2`。
+`start.cmd` 失敗時會保留視窗並顯示卡住的步驟。可查看 `%LOCALAPPDATA%\KGIExitRadar` 下的 `setup.log`、`startup.log` 或 `broker-setup.log`。下載中斷可檢查網路後重試。
 
-Windows 必須允許執行相關腳本與相依程式。若被執行政策或 Smart App Control 擋下，請保留原有安全設定，改用已核准的 Python 瀏覽器入口。
+若 Windows 政策阻擋入口或原生元件，請保留原有安全設定。已核准安裝 Python 的環境可使用上方的[瀏覽器入口](#瀏覽器入口)開啟離線功能。
 
-準備失敗時，可查看程式資料夾的 `.setup/status.json` 與 `.setup/setup.log`。若 Windows 在 PowerShell 啟動前就阻擋腳本，這些檔案可能尚未建立。[Windows PowerShell 執行政策說明](https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)
+舊桌面視窗仍可透過 `start.vbs` 開啟，首次準備需要 Windows 允許 PowerShell 腳本，另會取得 WebView2。改從已使用的舊資料夾啟動或使用 `start.cmd --runtime "帳本資料夾"`，可明確指定原帳本。
 
 </details>
 
@@ -79,7 +81,7 @@ Windows 必須允許執行相關腳本與相依程式。若被執行政策或 Sm
 
 帳本與操作紀錄保存在本機，公開版本不附帳號、憑證或交易資料。模擬出場紀錄依帳號分開保存，沿用既有 SQLite 帳本格式。
 
-已使用合成資料驗證展示、出場規則、舊帳本接續及本機啟動流程。正式券商登入、即時對帳與實單，以及乾淨 Windows 的完整首次安裝與 Smart App Control 啟用下的桌面執行，仍需另行驗證。
+已使用合成資料驗證展示、出場規則、舊帳本接續及 Windows 瀏覽器入口。正式券商登入、即時對帳與實單，以及 Smart App Control 啟用下的完整流程，仍需另行驗證。
 
 歡迎透過 [Issues](https://github.com/pypysuper-og/kgi-tw-exit-radar/issues) 提供使用情境、版本與重現步驟。附上畫面或錯誤紀錄前，請移除帳號、憑證與個人交易資料。
 

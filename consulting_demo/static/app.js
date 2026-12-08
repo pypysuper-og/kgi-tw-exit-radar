@@ -150,7 +150,8 @@ function applyControls(){
   $('step-button').disabled=state.cursor>=state.total;
   const broker=state.broker||{},live=broker.quote_source==='live',actual=broker.startup_mode==='broker';
   $('monitoring-resume').disabled=locked;
-  $('login-submit').disabled=!['logged_out','login_failed'].includes(broker.status);
+  $('login-submit').disabled=!['logged_out','login_failed'].includes(broker.status)||(state.broker_setup&&state.broker_setup.status!=='ready');
+  $('broker-setup-start').disabled=state.broker_setup?.status==='preparing';
   for(const id of ['person-id','login-password','login-environment'])$(id).disabled=$('login-submit').disabled;
   if(hybridMode())$('login-environment').disabled=true;
   $('account-confirm').disabled=!['choose_account','connected'].includes(broker.status)||!$('account-select').value;
@@ -467,10 +468,16 @@ function renderBroker(){
   const loginRunning=broker.status==='logging_in'||(busy&&operation?.path==='/api/login');
   $('login-submit').innerHTML=loginRunning?'<span class="spinner" aria-hidden="true"></span> 正在登入…':broker.status==='login_failed'?'重新登入':'登入並驗證憑證';
   $('login-submit').setAttribute('aria-busy',String(loginRunning));
+  const setup=state.broker_setup,needsSetup=!!setup&&setup.status!=='ready';
+  $('broker-setup').hidden=!needsSetup;
+  if(needsSetup){
+    $('broker-setup-status').textContent=setup.message;
+    $('broker-setup-start').textContent=setup.status==='preparing'?'正在準備…':setup.status==='failed'?'重試準備券商元件':'準備券商元件';
+  }
   $('login-stage-detail').textContent=broker.progress?.message||'開始登入後，會持續顯示目前步驟與等待時間。';
   $('login-elapsed').textContent=broker.elapsed_seconds==null?'':'已等待 '+fmt(broker.elapsed_seconds,1)+' 秒';
   const noSecurities=['no_securities','quote_only'].includes(broker.status),signedIn=['choose_account','selecting_account','connected','no_securities','quote_only'].includes(broker.status);
-  $('login-form').hidden=signedIn;$('login-signed-in').hidden=!signedIn||noSecurities;
+  $('login-form').hidden=signedIn||needsSetup;$('login-signed-in').hidden=!signedIn||noSecurities;
   $('account-selection').hidden=noSecurities;
   $('no-securities').hidden=!noSecurities;
   $('no-securities').textContent=hybrid?'此身分沒有證券帳號，請改用有證券帳號的身分登入。':actual?'此身分沒有證券帳號，請結束程式後選擇本機演練。':'此身分沒有證券帳號，可以使用行情權限進行本機演練。';
@@ -968,6 +975,12 @@ $('shutdown-window-close').addEventListener('click',()=>{
 $('shutdown-notice-dismiss').addEventListener('click',()=>$('shutdown-notice').hidden=true);
 $('login-open').addEventListener('click',()=>$('login-dialog').showModal());
 $('activity-login').addEventListener('click',()=>$('login-dialog').showModal());
+$('broker-setup-start').addEventListener('click',()=>act(async()=>{
+  if(!state?.broker_setup||state.broker_setup.status==='preparing')return;
+  $('broker-setup-start').disabled=true;
+  try{await request('/api/prepare-broker',{});await refresh()}
+  catch(error){$('broker-setup-start').disabled=false;loginFeedback(error.message,true)}
+}));
 $('login-form').addEventListener('submit',e=>{e.preventDefault();const body={person_id:$('person-id').value,password:$('login-password').value,environment:$('login-environment').value};$('login-password').value='';$('person-id').value='';loginError='';loginFeedback('登入要求已送出，正在準備券商元件；下方會持續更新進度。');act(async()=>{try{await command('/api/login',body);loginError='';renderBroker()}catch(error){loginError=error.message;loginFeedback(loginError,true);throw error}finally{body.password='';body.person_id=''}})});
 $('account-select').addEventListener('change',applyControls);
 $('account-confirm').addEventListener('click',()=>act(async()=>{

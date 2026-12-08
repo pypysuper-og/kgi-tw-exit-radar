@@ -129,7 +129,11 @@ class Handler(BaseHTTPRequestHandler):
                                    runtime_id=runtime_identity(service.runtime), pid=os.getpid(),
                                    ready=service.phase == 'ready', phase=service.phase))
         if path == '/api/state':
-            return self._json({**service.snapshot(), 'token': self.server.token})
+            snapshot = {**service.snapshot(), 'token': self.server.token}
+            broker_setup = getattr(self.server, 'broker_setup', None)
+            if broker_setup:
+                snapshot['broker_setup'] = broker_setup.snapshot()
+            return self._json(snapshot)
         if path.startswith('/api/operations/'):
             expected = self.headers.get('X-App-Instance')
             if expected and expected != service.instance_id:
@@ -193,6 +197,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('操作內容須為 JSON object')
             path = urlsplit(self.path).path
             service = self.server.service
+            broker_setup = getattr(self.server, 'broker_setup', None)
+            if path == '/api/prepare-broker':
+                if not broker_setup or body or service.phase != 'ready':
+                    raise ValueError('這個工作台目前無法準備券商元件')
+                return self._json(broker_setup.start())
+            if path == '/api/login' and broker_setup and broker_setup.snapshot()['status'] != 'ready':
+                raise ValueError('請先準備券商元件，再登入券商')
             if path == '/api/preview':
                 return self._json(service.preview(body))
             if path == '/api/shutdown-ack':
@@ -212,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def run_server(runtime, port=8773, open_browser=False, stop_signal=None, *,
-               service_factory=EngineSupervisor, on_ready=None, reuse_existing=True):
+               service_factory=EngineSupervisor, on_ready=None, reuse_existing=True, broker_setup_home=None):
     runtime = Path(runtime).resolve()
     guard = RuntimeLock(runtime)
     try:
@@ -237,6 +248,9 @@ def run_server(runtime, port=8773, open_browser=False, stop_signal=None, *,
         server.local_review = LocalReview(runtime)
         service = service_factory(runtime)
         server.service = service
+        if broker_setup_home is not None:
+            from .broker_setup import BrokerSetup
+            server.broker_setup = BrokerSetup(broker_setup_home)
         service.start()
         record = dict(application=APP_ID, instance_id=service.instance_id,
                       port=server.server_port, pid=os.getpid(), runtime_id=runtime_identity(runtime))

@@ -397,7 +397,7 @@ class SDKSession:
         sys.stdout = sys.stderr = self.output
         from .native_runtime import prepare_native
         prepare_native()
-        self.sdk = self.sdk_factory() if self.sdk_factory else importlib.import_module('kgisuperpy')
+        self.sdk = self._load_sdk()
         self._progress('connecting', '正在登入' + ('測試環境' if environment == 'test' else '正式環境') + '，驗證帳密與憑證')
         self.intent = dict(person_id=person, password=password, environment=environment)
         self.quote_identity = identity(person, environment)
@@ -473,6 +473,20 @@ class SDKSession:
         self.api.set_disconnect_cb(lambda: self._event('disconnect', generation=generation, channel='trade'))
         self.api.SWQuote.set_cb(lambda raw: self._raw(raw, generation))
         self.api.SWQuote.set_event(lambda event: self._quote_event(event, generation))
+
+    def _load_sdk(self):
+        if self.sdk_factory:
+            return self.sdk_factory()
+        home = os.environ.get('EXIT_RADAR_BROKER_HOME')
+        if home:
+            import sys
+            from .broker_setup import ready_broker
+            directory = ready_broker(home)
+            if directory is None:
+                raise BoundaryError('請先完成券商元件準備，再登入券商')
+            if str(directory) not in sys.path:
+                sys.path.append(str(directory))
+        return importlib.import_module('kgisuperpy')
 
     def _quote_login(self):
         if self.accounts:
