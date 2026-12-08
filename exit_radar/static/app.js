@@ -82,7 +82,7 @@ function selectRecord(id){
   document.querySelectorAll('.record-panel').forEach(panel=>panel.hidden=panel.id!==id);
 }
 deskNav.addEventListener('click',e=>{const button=e.target.closest('[data-workspace]');if(button)selectWorkspace(button.dataset.workspace)});
-let accountSignature='',symbolSignature='',loginLineSignature='',loginError='',previewBasisSignature='',pendingAccountClose=null;
+let accountSignature='',symbolSignature='',loginLineSignature='',loginError='',previewBasisSignature='',pendingAccountClose=null,settingsAfterLogin=null;
 const monitorAccount=document.createElement('span');monitorAccount.id='monitor-account';monitorAccount.className='monitor-account';document.querySelector('.status-actions').before(monitorAccount);
 const accountScope=document.createElement('p');accountScope.className='hint';accountScope.textContent='確認帳號後自動開啟該帳號的帳本。更換帳號請先登出，再登入並確認新帳號。';$('account-selection').append(accountScope);
 
@@ -452,9 +452,10 @@ function renderBroker(){
   monitorAccount.hidden=!broker.account_label;
   monitorAccount.textContent=broker.account_label?'監控帳號 '+broker.account_label:'';
   if(pendingAccountClose&&pendingAccountClose.key===broker.account_key&&broker.status==='connected'&&broker.generation>pendingAccountClose.generation){
-    if($('login-dialog').open)$('login-dialog').close();
+    if(!settingsAfterLogin&&$('login-dialog').open)$('login-dialog').close();
     pendingAccountClose=null;loginError='';loginFeedback('');
   }
+  resumeSettingsAfterLogin();
   $('login-description').textContent=hybrid?'登入正式證券帳號後，依當日整股成交分開監控現股與信用部位。信用部位只配對融資買、融券賣。觸發出場時只記錄在本機。':broker.read_only?'唯讀驗證：登入並確認原證券帳號後，讀取當日成交、庫存、原單與行情，驗證部位接續；本次禁止券商送單、改單及撤單。':actual?'確認證券帳號後，會分開監控帳戶當日的現股與信用整股成交，並依交易別建立出場委託。正式環境會送出真實委託。':'登入後可接收原始即時行情，在本機模擬成交。';
   if(hybrid)$('login-environment').value='production';
   $('entry-toggle').hidden=hybrid;
@@ -884,8 +885,40 @@ $('quote-last').addEventListener('change',()=>{for(const id of ['quote-bid','quo
 $('seek-submit').addEventListener('click',()=>act(()=>command('/api/control',{action:'seek',at:$('seek-time').value})));
 $('orders').addEventListener('click',e=>{const cancel=e.target.closest('[data-cancel]'),finish=e.target.closest('[data-finish]');if(cancel)act(()=>command('/api/cancel',{order:cancel.dataset.cancel}));if(finish)act(()=>command('/api/finish',{order:finish.dataset.finish}))});
 $('positions').addEventListener('click',e=>{const row=e.target.closest('[data-unit]');if(row)showUnit(row.dataset.unit)});
+function settingsNeedAccount(){
+  return accountMode()||state?.broker?.quote_source==='live';
+}
+function settingsBookReady(){
+  return !settingsNeedAccount()||state.broker?.settings_book_ready===true;
+}
 function openSettings(){
-  if(!state?.config)return;
+  if(!state?.config||!state.broker?.startup_mode||closing||backendGone||instanceChanged)return;
+  if(!settingsBookReady()){
+    settingsAfterLogin={instance,mode:state.broker.startup_mode};
+    $('settings-login-intent').hidden=false;
+    if(!$('login-dialog').open)$('login-dialog').showModal();
+    return;
+  }
+  showSettings();
+}
+function resumeSettingsAfterLogin(){
+  const pending=settingsAfterLogin;
+  if(!pending||!$('login-dialog').open)return;
+  if(pending.instance!==instance||pending.mode!==state.broker?.startup_mode||closing||instanceChanged){
+    settingsAfterLogin=null;$('settings-login-intent').hidden=true;return;
+  }
+  if(!state.config||!settingsBookReady()||state.backend.phase!=='ready')return;
+  settingsAfterLogin=null;
+  $('settings-login-intent').hidden=true;
+  $('login-dialog').close();
+  showSettings();
+}
+function requireSettingsBook(){
+  if(settingsRun!==state?.run_id)throw Error('帳本已切換，請重新開啟交易參數');
+  if(!settingsBookReady())throw Error('請先重新登入並確認原帳本，再開啟交易參數');
+}
+function showSettings(){
+  if($('settings-dialog').open)return;
   settingsRun=state.run_id;
   const c=state.config;
   const fields={'tp-percent':shiftDecimal(c.take_profit,2),'sl-percent':shiftDecimal(c.stop_loss,2),
@@ -905,6 +938,7 @@ $('schedule-form').addEventListener('input',()=>{$('schedule-error').hidden=true
 $('schedule-form').addEventListener('submit',event=>{
   event.preventDefault();
   (async()=>{
+    requireSettingsBook();
     $('schedule-error').hidden=true;
     const schedule={cool:$('entry-cutoff').value,force:$('force-time').value,closing_fallback:'13:25:00'};
     const saved=await command('/api/schedule',{run_id:settingsRun,schedule});
@@ -922,6 +956,7 @@ $('schedule-form').addEventListener('submit',event=>{
 $('exit-reprice-form').addEventListener('submit',event=>{
   event.preventDefault();
   act(async()=>{
+    requireSettingsBook();
     const seconds=Number($('exit-reprice-seconds').value);
     if(!Number.isSafeInteger(seconds)||seconds<1)throw Error('請輸入正整數秒數');
     await command('/api/exit-reprice',{run_id:settingsRun,seconds});
@@ -931,7 +966,7 @@ $('exit-reprice-form').addEventListener('submit',event=>{
 $('settings-form').addEventListener('submit',event=>{
   event.preventDefault();
   act(async()=>{
-    if(settingsRun!==state.run_id)throw Error('帳本已切換，請重新開啟交易參數');
+    requireSettingsBook();
     if(!hybridMode()&&!confirm('以新參數建立新帳本？目前帳本的未完成狀態會保留。'))return;
     const config={...state.config,take_profit:shiftDecimal($('tp-percent').value,-2),
       stop_loss:shiftDecimal($('sl-percent').value,-2),daily_limit:$('daily-limit').value,
@@ -975,6 +1010,10 @@ $('shutdown-window-close').addEventListener('click',()=>{
 $('shutdown-notice-dismiss').addEventListener('click',()=>$('shutdown-notice').hidden=true);
 $('login-open').addEventListener('click',()=>$('login-dialog').showModal());
 $('activity-login').addEventListener('click',()=>$('login-dialog').showModal());
+$('login-dialog').addEventListener('close',()=>{
+  settingsAfterLogin=null;
+  $('settings-login-intent').hidden=true;
+});
 $('broker-setup-start').addEventListener('click',()=>act(async()=>{
   if(!state?.broker_setup||state.broker_setup.status==='preparing')return;
   $('broker-setup-start').disabled=true;
@@ -985,7 +1024,8 @@ $('login-form').addEventListener('submit',e=>{e.preventDefault();const body={per
 $('account-select').addEventListener('change',applyControls);
 $('account-confirm').addEventListener('click',()=>act(async()=>{
   const key=$('account-select').value;
-  if(state.broker?.status==='connected'&&state.broker.account_key===key){
+  if(state.broker?.status==='connected'&&state.broker.account_key===key&&(!settingsAfterLogin||settingsBookReady())){
+    if(settingsAfterLogin){resumeSettingsAfterLogin();return;}
     $('login-dialog').close();
     return;
   }

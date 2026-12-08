@@ -55,11 +55,12 @@ def ready_broker(home):
 
 
 class BrokerSetup:
-    def __init__(self, home):
+    def __init__(self, home, *, on_status=None):
         self.home = Path(home)
         self.requirements = TOOLS / 'broker-requirements.txt'
         self.store = broker_store(self.home)
         self._guard = threading.Lock()
+        self._on_status = on_status
         self._status = {'status': 'missing', 'message': '需要券商行情或交易時，請先準備券商元件。'}
         self._attach_cached()
 
@@ -70,6 +71,8 @@ class BrokerSetup:
     def _set(self, status, message):
         with self._guard:
             self._status = {'status': status, 'message': message}
+        if self._on_status:
+            self._on_status(message)
 
     def _ready(self):
         self._set('ready', '券商元件已就緒。請自行登入並完成帳號確認。')
@@ -80,12 +83,22 @@ class BrokerSetup:
             return True
         return False
 
-    def start(self):
+    def _begin(self):
         with self._guard:
             if self._status['status'] not in {'missing', 'failed'}:
-                return self._status.copy()
+                return False
             self._status = {'status': 'preparing', 'message': '正在檢查券商元件…'}
-        threading.Thread(target=self._prepare, daemon=True, name='broker-setup').start()
+        return True
+
+    def start(self):
+        if self._begin():
+            threading.Thread(target=self._prepare, daemon=True, name='broker-setup').start()
+        return self.snapshot()
+
+    def prepare(self):
+        """Run the same preparation before launching the workbench."""
+        if self._begin():
+            self._prepare()
         return self.snapshot()
 
     def _obtain_uv(self, stage):
@@ -125,7 +138,7 @@ class BrokerSetup:
                        if not key.upper().startswith(('UV_', 'PIP_', 'PYTHON'))}
                 with (self.home / 'broker-setup.log').open('ab') as log:
                     subprocess.run(
-                        [str(uv), '--no-config', '--no-python-downloads', '--no-progress', '--quiet',
+                        [str(uv), '--no-config', '--no-python-downloads', '--no-progress',
                          '--cache-dir', str(self.home / 'uv-cache'), 'pip', 'sync',
                          '--python', sys.executable, '--target', str(target), '--link-mode', 'copy',
                          '--require-hashes', '--only-binary', ':all:', str(self.requirements)],

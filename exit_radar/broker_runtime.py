@@ -238,6 +238,8 @@ class BrokerRuntime:
         result.update(execution='hybrid' if self.service.startup_mode == 'hybrid' else (
                           'broker' if isinstance(self.work, BrokerWorkspace) else 'paper'),
                       startup_mode=self.service.startup_mode,
+                      settings_book_ready=(result['status'] in ('connected', 'quote_only')
+                                           and self._matches_account(work)),
                       report_view=deepcopy(self.report_view) if self.report_view and self.report_view['account_key'] == self.session.account_key else None,
                       report_error=self.report_error,
                       working_view=deepcopy(self.working_view) if self.working_view and self.working_view['account_key'] == self.session.account_key else None,

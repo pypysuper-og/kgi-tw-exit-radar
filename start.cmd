@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion
+chcp 65001 >nul
 set "radar_version=3.13.17"
 set "radar_hash=9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38"
 set "radar_exe_hash=7c2fc2b303a4ee3cc14cc17b47bc6e8bca98c78792edd123b846a560da44b203"
@@ -46,7 +47,6 @@ rmdir "%radar_stage%" 2>nul
 
 :ready
 echo Python %radar_version% ready.
-if /i "%~1"=="--prepare-only" exit /b 0
 set "radar_step=start the workbench"
 "%radar_python%" -I -B -X utf8 "%radar_root%tools\start_workbench.py" %*
 if errorlevel 1 goto failed

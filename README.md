@@ -8,11 +8,11 @@
 
 ## 三步開始
 
-1. [下載 Windows 執行包](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.3/Exit-Radar-0.7.3.zip)，完整解壓到可寫入的本機資料夾。
-2. 雙擊 **`start.cmd`**。首次會自動準備專用 Python，完成後開啟 **Tauri 桌面工作台**。
+1. [下載 Windows 執行包](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.4/Exit-Radar-0.7.4.zip)，完整解壓到可寫入的本機資料夾。
+2. 雙擊 **`start.cmd`**。首次會自動準備專用 Python 與券商元件，完成後開啟 **Tauri 桌面工作台**。
 3. 按 **「先看 90 秒展示」**，看懂進場、部位變化與出場流程；想自己操作，再選 **「本機演練」**。
 
-首次準備需要網路，之後會沿用已準備好的 Python。90 秒展示與本機演練可離線使用。[版本下載與更新說明](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases)
+首次準備需要網路，之後會沿用已準備好的環境。如果想離線體驗，可在已有專用 Python 時執行 `start.cmd --skip-broker-setup`。[版本下載與更新說明](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases)
 
 ## 不登入，先看一遍完整操作
 
@@ -48,7 +48,9 @@
 
 主要入口為 **Windows 11 x64** 的 `start.cmd`。它會從 Python 官網下載約 11 MB 的 Python 3.13.17，驗證 SHA-256，放進 `%LOCALAPPDATA%\KGIExitRadar`。執行包已附 Tauri 視窗程式，使用 Windows 的 WebView2。如果同一帳本已開啟，啟動器會提示使用原實例。程式會自動選擇可用的本機連接埠。
 
-使用券商行情或交易時，在登入畫面按 **「準備券商元件」** 安裝鎖定版本的 SuperPy。畫面會顯示進度，準備成功後再由你登入。這個步驟不會送出登入或委託。
+首次啟動會在視窗中顯示券商元件準備階段。若網路或本機政策使準備未完成，可以先使用展示、本機演練，之後再從登入畫面重試。環境準備不會登入券商或送出委託。可執行 `start.cmd --prepare-only` 單獨準備環境。
+
+在實單或真實部位模擬出場模式開啟「交易參數」時，若尚未確認帳號，會先開啟登入視窗，等所選帳本就緒後回到交易參數。本機演練可直接調整。
 
 **更新前先正常結束程式並保留原帳本。** 啟動新版後，登入原帳號並完成核對，再恢復監控。使用瀏覽器時，請按工作台的「結束程式」完成收尾，關閉分頁不會停止後端服務。
 

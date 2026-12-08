@@ -17,6 +17,15 @@ sys.path.insert(0, str(ROOT))
 from exit_radar.server import existing_url, run_desktop_backend, run_server
 
 
+def prepare_broker(home):
+    from exit_radar.broker_setup import BrokerSetup
+    start = time.monotonic()
+    print('正在檢查券商環境。首次準備需要網路，完成後可重用。', flush=True)
+    setup = BrokerSetup(home, on_status=lambda message: print(
+        f'券商元件 · {int(time.monotonic() - start)} 秒 · {message}', flush=True))
+    return setup.prepare()['status'] == 'ready'
+
+
 def default_book(home):
     if (ROOT / 'runtime').is_dir():
         return ROOT / 'runtime'
@@ -75,6 +84,9 @@ def main():
     parser.add_argument('--port', type=int, default=0)
     parser.add_argument('--browser', action='store_true', help='開啟瀏覽器介面')
     parser.add_argument('--no-open', action='store_true')
+    options = parser.add_mutually_exclusive_group()
+    options.add_argument('--prepare-only', action='store_true', help='只準備環境')
+    options.add_argument('--skip-broker-setup', action='store_true', help='直接開啟離線功能')
     parser.add_argument('--serve', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--desktop-pipe', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -87,6 +99,13 @@ def main():
         else:
             run_server(runtime, args.port, broker_setup_home=home)
         return 0
+    url = existing_url(runtime)
+    if args.prepare_only or (not url and not args.skip_broker_setup):
+        prepared = prepare_broker(home)
+        if args.prepare_only:
+            return 0 if prepared else 1
+        if not prepared:
+            print('券商元件暫未就緒。可以先用展示或本機演練，也可在登入視窗重試。', flush=True)
     if not (args.browser or args.no_open):
         return start_desktop(home, runtime, args.port)
     url = existing_url(runtime)
