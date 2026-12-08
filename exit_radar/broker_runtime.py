@@ -785,6 +785,8 @@ class BrokerRuntime:
                   if u['intent'] in ('STOP', 'FORCE', 'EXTREME', 'CLOSING', 'MANUAL') or u.get('external_closed', 0)
                   for source in u.get('source_orders', [u['source_order']] if u.get('source_order') else [])}
         for row in self.working_view['orders']:
+            if self.service.stop_requested.is_set():
+                return
             if row['broker_id'] not in needed or not row['can_cancel']:
                 continue
             control_id = 'auto-entry-cancel-' + self.working_view['day'] + '-' + row['broker_id']
@@ -797,6 +799,8 @@ class BrokerRuntime:
                 observed = await session.call('inspect_control', payload)
             except ControlNotSent:
                 continue
+            if self.service.stop_requested.is_set():
+                return
             if self.work is not work or session.generation != generation:
                 return
             work._send('ORDER_CONTROL_REQUEST', control_id=control_id,
@@ -814,6 +818,8 @@ class BrokerRuntime:
     async def _job(self):
         work = self.work
         session = self.session
+        if self.service.stop_requested.is_set():
+            return
         if session.read_only or self.monitor_disabled or not self._owns_live_feed(work, session.generation):
             return
         connection = (session.generation, session.account_key)
@@ -1037,7 +1043,7 @@ class BrokerRuntime:
 
     async def _pump(self):
         try:
-            while not self.stopping:
+            while not self.stopping and not self.service.stop_requested.is_set():
                 session, work = self.session, self.work
                 now = time.monotonic()
                 if not self.service.active_id and session.status in ('connected', 'quote_only'):
@@ -1053,6 +1059,8 @@ class BrokerRuntime:
                         await self._cancel_external_entry_remainders()
                         if self._owns_live_feed(work, generation) and isinstance(work, BrokerWorkspace) and work.jobs:
                             await self._job()
+                        if self.service.stop_requested.is_set():
+                            return
                         if self._owns_live_feed(work, generation) and now - self.reports_at >= 2:
                             self.reports_at = now
                             try:
@@ -1104,10 +1112,13 @@ class BrokerRuntime:
     async def close(self):
         self.stopping = True
         self.recovery_due = None
-        for task in (self.task, self.feed_task):
-            if task:
-                task.cancel()
-        await asyncio.gather(*(t for t in (self.task, self.feed_task) if t), return_exceptions=True)
+        if self.feed_task:
+            self.feed_task.cancel()
+            await asyncio.gather(self.feed_task, return_exceptions=True)
+        if self.task:
+            # The native order has its own lifetime. Keep awaiting its acknowledgement
+            # so the ledger records it before closing, within the supervisor's deadline.
+            await self.task
         try:
             if self.session.api is not None:
                 await self.session.call('logout')

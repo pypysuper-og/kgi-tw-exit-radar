@@ -8,7 +8,7 @@
 
 ## 三步開始
 
-1. [下載 Windows 執行包](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.4/Exit-Radar-0.7.4.zip)，完整解壓到可寫入的本機資料夾。
+1. [下載 Windows 執行包](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.5/Exit-Radar-0.7.5.zip)，完整解壓到可寫入的本機資料夾。
 2. 雙擊 **`start.cmd`**。首次會自動準備專用 Python 與券商元件，完成後開啟 **Tauri 桌面工作台**。
 3. 按 **「先看 90 秒展示」**，看懂進場、部位變化與出場流程；想自己操作，再選 **「本機演練」**。
 
@@ -81,7 +81,7 @@ uv run --locked --python 3.13.5 python -B -X utf8 run.py --open
 
 若 Windows 政策阻擋入口或原生元件，請保留原有安全設定。已核准安裝 Python 的環境可使用上方的[瀏覽器入口](#瀏覽器入口)開啟離線功能。
 
-程式來源集中在 `exit_radar/`，Tauri 視窗在 `src-tauri/`。需自行建置桌面版時，先備妥 [Tauri 的 Windows 建置環境](https://v2.tauri.app/start/prerequisites/#windows)，再執行 `cargo build --release --locked --manifest-path src-tauri/Cargo.toml`，將產生的 `exit-radar.exe` 放到專案的 `desktop/`。使用 `start.cmd --runtime "帳本資料夾"` 可明確指定原帳本。
+程式來源集中在 `exit_radar/`，Tauri 視窗在 `src-tauri/`。需自行建置桌面版時，先備妥 [Tauri 的 Windows 建置環境](https://v2.tauri.app/start/prerequisites/#windows)，再執行 `cargo build --release --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml`，將產生的 `exit-radar.exe` 放到專案的 `desktop/`。使用 `start.cmd --runtime "帳本資料夾"` 可明確指定原帳本。
 
 </details>
 

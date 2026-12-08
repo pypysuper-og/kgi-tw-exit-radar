@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "exit-radar"
-version = "0.7.3"
+version = "0.7.5"
 dependencies = [
  "anyhow",
  "serde",

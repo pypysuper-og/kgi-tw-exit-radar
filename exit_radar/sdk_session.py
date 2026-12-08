@@ -327,6 +327,8 @@ class SDKSession:
         async with self.io_lock:
             if self.status == 'unresponsive':
                 raise BoundaryError('上一個券商呼叫尚未交回控制，不能再送出要求')
+            if method == 'login' and self.api is not None and self.status != 'login_failed':
+                raise BoundaryError('請先登出目前的連線')
             return await self._call(method, *args, limit=limit)
 
     async def _call(self, method, *args, limit):
@@ -647,9 +649,18 @@ class SDKSession:
                    'AfterQty', 'Price', 'PriceFlagN', 'OrdClass', 'TimeInForceN', 'ErrCode',
                    'ReportTimeN', 'ReportTime', 'CNTN', 'CNT')
         for row in order_rows:
-            if ((row.get('Account') is not None and str(row['Account']) != selected['account'])
-                    or (row.get('BrokerId') is not None and str(row['BrokerId']) != selected['broker'])):
-                raise BoundaryError('委託回報帳號與選定帳號不同')
+            mismatches = {}
+            for field, expected in (('Account', selected['account']), ('BrokerId', selected['broker'])):
+                value = row.get(field)
+                if value is None:
+                    continue
+                actual = str(value)
+                if actual != expected:
+                    mismatches[field] = dict(value_type=type(value).__name__, length=len(actual),
+                                             expected_length=len(expected), trim_matches=actual.strip() == expected.strip())
+            if mismatches:
+                self._audit('report_account_mismatch', source='OrderReport', fields=mismatches)
+                raise BoundaryError('委託回報帳號與選定帳號不同（' + '、'.join(mismatches) + '）')
             key = (str(row.get('OrderNo', '')), str(row.get('StockID', '')), str(row.get('Side', '')))
             value = str(row.get('TradeDate', ''))
             if str(row.get('OrdLot', '')) == '0' and len(value) == 8 and value.isdigit():

@@ -381,7 +381,6 @@ class ApplicationService:
             if self.resume_intent:
                 intent, self.resume_intent = self.resume_intent, None
                 self.broker.session.desired_account_key = intent['account_key']
-                self.broker.session.watch = set(self.workspace.desired_subscriptions) if self.workspace.live else set()
                 restore = [('/api/login', intent['login'])]
                 if intent.get('account_key'):
                     restore.append(('/api/select-account', {'key': intent['account_key']}))

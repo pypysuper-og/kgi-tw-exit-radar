@@ -18,6 +18,13 @@ from .service import ApplicationService, preview_snapshot
 from .workspace import Workspace
 
 
+RESTART_CAUSES = {
+    'engine_exited': '交易引擎已退出，正在重新啟動',
+    'startup_timeout': '交易引擎啟動逾時，正在重新啟動',
+    'progress_timeout': '交易引擎未回報進度，正在重新啟動',
+}
+
+
 def engine_child(runtime, generation, incoming, outgoing, parent_timeout, resume_intent=None, startup_mode=None):
     service = ApplicationService(runtime, workspace_factory=partial(Workspace, resume=True), resume_intent=resume_intent, startup_mode=startup_mode)
     last_parent = time.monotonic()
@@ -49,18 +56,19 @@ def engine_child(runtime, generation, incoming, outgoing, parent_timeout, resume
                 service.request_shutdown(uuid4().hex)
             service.finalize_shutdown()
             with service.condition:
-                changes = {}
+                changes, versions = {}, {}
                 for key, operation in service.operations.items():
                     version = (operation['status'], operation['stage'], operation.get('finished_at'))
                     if emitted.get(key) != version:
                         changes[key] = deepcopy({k: v for k, v in operation.items() if k != 'payload'})
-                        emitted[key] = version
+                        versions[key] = version
                 packet = dict(kind='state', generation=generation, snapshot=service.snapshot(),
                               operations=changes, progress_at=service.progress_at,
                               phase=service.phase, stage=service.stage,
                               shutdown_id=service.shutdown_id)
             try:
                 outgoing.put_nowait(packet)
+                emitted.update(versions)
             except Full:
                 pass
             if service.phase == 'closed':
@@ -108,7 +116,8 @@ class EngineSupervisor:
         self.process = None
         self.incoming = self.outgoing = None
         self._session_intent = None
-        self._pending_login = None
+        self._pending_logins = {}
+        self._authenticated_login = None
         self.startup_mode = startup_mode
         self.thread = threading.Thread(target=self._monitor, name='engine-supervisor', daemon=False)
 
@@ -152,9 +161,16 @@ class EngineSupervisor:
                 queue.close()
         self.incoming = self.outgoing = None
 
-    def _failed_generation(self, reason):
+    def _failed_generation(self, cause):
         with self.condition:
-            self.stage = reason + '；保留帳本與原操作，不重送'
+            broker = self.state.get('broker') or {}
+            operation = (self.state.get('backend') or {}).get('active_operation') or {}
+            restart = dict(at=datetime.now(timezone.utc).isoformat(), cause=cause,
+                           engine_generation=self.generation, exit_code=self.process.exitcode,
+                           last_progress_age_ms=round((time.monotonic() - self.last_progress) * 1000),
+                           operation=operation.get('path'), broker_status=broker.get('status'),
+                           broker_stage=(broker.get('progress') or {}).get('stage'))
+            self.stage = RESTART_CAUSES[cause] + '；保留帳本與原操作，不重送'
             self.phase = 'restarting'
             self.state.update(frozen=True, online=False)
             for quote in self.state.get('quotes', []):
@@ -165,9 +181,13 @@ class EngineSupervisor:
                     operation.update(status='failed', error='引擎中斷，結果未明；請核對原帳本，沒有重新送出', finished_at=time.time())
             for item in self.pending.values():
                 item.update(done=True, error='引擎已更換，原要求結果需核對')
+            self._pending_logins.clear()
+            self._authenticated_login = None
             self.condition.notify_all()
         self._retire()
         self.restarts += 1
+        path = self.runtime / 'diagnostics' / f'restart-{time.time_ns():020d}-{self.instance_id}.json'
+        self._write_diagnostic_receipt(path, restart)
 
     def _accept(self, packet):
         if packet.get('generation') != self.generation:
@@ -180,6 +200,7 @@ class EngineSupervisor:
             elif packet['kind'] == 'state':
                 self.last_progress = packet['progress_at']
                 self.state = packet['snapshot']
+                account_confirmed = False
                 for key, source in packet['operations'].items():
                     source['instance_id'] = self.instance_id
                     if key == self.shutdown_id and source['path'] == '/api/shutdown':
@@ -190,12 +211,22 @@ class EngineSupervisor:
                     elif source.get('result') and isinstance(source['result'], dict) and 'instance_id' in source['result']:
                         source['result']['instance_id'] = self.instance_id
                     self.operations[key] = source
+                    if source['status'] in ('queued', 'running') or self.stop_intent:
+                        continue
+                    if source['path'] == '/api/login':
+                        login = self._pending_logins.pop(key, None)
+                        if login is not None and source['status'] == 'succeeded':
+                            self._authenticated_login = login
+                            account_confirmed = True  # A quote-only login can complete in one operation.
+                    elif source['path'] in ('/api/select-account', '/api/quote-login'):
+                        account_confirmed |= source['status'] == 'succeeded'
                 if not self.stop_intent or packet['phase'] in ('closing', 'finalizing', 'closed', 'close_failed'):
                     self.phase, self.stage = packet['phase'], packet['stage']
                 broker = self.state.get('broker', {})
-                if not self.stop_intent and broker.get('status') in ('connected', 'quote_only') and self._pending_login:
-                    self._session_intent = dict(login=self._pending_login, account_key=broker['account_key'])
-                    self._pending_login = None
+                if (account_confirmed and self._authenticated_login is not None
+                        and broker.get('status') in ('connected', 'quote_only')):
+                    self._session_intent = dict(login=self._authenticated_login, account_key=broker['account_key'])
+                    self._authenticated_login = None
                 if packet['shutdown_id']:
                     self.shutdown_id = packet['shutdown_id']
                 if self.phase == 'ready':
@@ -230,7 +261,13 @@ class EngineSupervisor:
                 elif not alive or self._progress_expired(now):
                     if self.stop_intent:
                         break
-                    self._failed_generation('交易引擎未回報進度，正在重新啟動')
+                    if not alive:
+                        cause = 'engine_exited'
+                    elif self.generation_ready:
+                        cause = 'progress_timeout'
+                    else:
+                        cause = 'startup_timeout'
+                    self._failed_generation(cause)
                     delay = retry_delay(min(self.restarts - 1, 9))
                     if self.finished.wait(delay):
                         break
@@ -274,7 +311,7 @@ class EngineSupervisor:
         return None
 
     @staticmethod
-    def _write_shutdown_receipt(path, receipt):
+    def _write_diagnostic_receipt(path, receipt):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             stage = path.with_suffix('.tmp')
@@ -308,10 +345,10 @@ class EngineSupervisor:
         receipt = dict(at=datetime.now(timezone.utc).isoformat(), instance_id=self.instance_id,
                        reason=reason, engine_stopped=False, snapshot=snapshot, mode=self.startup_mode, **result)
         # Preserve the last known state before using the exact owned child handle.
-        recorded = forced and self._write_shutdown_receipt(path, receipt)
+        recorded = forced and self._write_diagnostic_receipt(path, receipt)
         self._retire()
         receipt['engine_stopped'] = True
-        recorded = self._write_shutdown_receipt(path, receipt) or recorded
+        recorded = self._write_diagnostic_receipt(path, receipt) or recorded
         with self.condition:
             self.phase = 'closed'
             self.stage = '背景引擎已結束，帳本已保存' if reason == 'clean' else '本機引擎已停止，請核對原帳本'
@@ -386,9 +423,10 @@ class EngineSupervisor:
             elif self.startup_mode is None:
                 raise ValueError('請先選定本次啟動模式')
             if path == '/api/login':
-                self._pending_login = deepcopy(payload)
+                self._pending_logins[operation_id] = deepcopy(payload)
             elif path == '/api/logout':
-                self._session_intent = self._pending_login = None
+                self._session_intent = self._authenticated_login = None
+                self._pending_logins.clear()
             self.operations[operation_id] = dict(id=operation_id, instance_id=self.instance_id,
                 path=path, fingerprint=fingerprint, status='queued',
                 stage='等待引擎接收', steps=[], created_at=time.time(), result=None, error=None)
@@ -396,6 +434,7 @@ class EngineSupervisor:
             return self._request(operation_id, path=path, payload=payload)
         except ValueError as error:
             with self.condition:
+                self._pending_logins.pop(operation_id, None)
                 self.operations[operation_id].update(status='failed', error=str(error))
             raise
 
@@ -408,7 +447,8 @@ class EngineSupervisor:
             if operation_id in self.operations:
                 raise ValueError('結束操作識別已用於其他操作')
             self.stop_intent = True
-            self._session_intent = self._pending_login = None
+            self._session_intent = self._authenticated_login = None
+            self._pending_logins.clear()
             self.shutdown_id = operation_id
             self.shutdown_deadline = time.monotonic() + self.shutdown_timeout
             self.phase, self.stage = 'closing', '已收到結束要求，等待工作台清理'

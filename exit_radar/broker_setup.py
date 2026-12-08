@@ -156,7 +156,7 @@ class BrokerSetup:
                 final = self.store / ('sdk-' + uuid4().hex[:12])
                 target.rename(final)
                 self._ready()
-        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
+        except Exception as error:
             try:
                 with (self.home / 'broker-setup.log').open('a', encoding='utf-8') as log:
                     log.write(f'{phase}: {type(error).__name__}\n')
