@@ -27,7 +27,7 @@ def verify(root, environment, browser):
         packages.append(name)
     if not {'pywebview', 'pythonnet', 'kgisuperpy', 'tzdata'} <= set(packages):
         raise RuntimeError('Required dependencies are missing')
-    from consulting_demo.native_runtime import prepare_native
+    from exit_radar.native_runtime import prepare_native
     if prepare_native() != browser:
         raise RuntimeError('Wrong native runtime')
     for name in ('tkinter', 'sqlite3', 'ssl', 'webview', 'clr', 'pandas', 'kgisuperpy'):

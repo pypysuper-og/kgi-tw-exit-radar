@@ -103,7 +103,7 @@ async function request(path,body,timeout=5000){
     return result;
   }finally{clearTimeout(timer)}
 }
-const desktopAPI=()=>window.bubbleExitDesktop||window.pywebview?.api;
+const desktopAPI=()=>window.exitRadarDesktop||window.pywebview?.api;
 function protectPage(event){if(!backendGone&&!desktopAPI()){event.preventDefault();event.returnValue=''}}
 window.addEventListener('beforeunload',protectPage);
 

@@ -1139,8 +1139,8 @@ wheels = [
 ]
 
 [[package]]
-name = "tw-trading-workbench"
-version = "0.7.2"
+name = "kgi-tw-exit-radar"
+version = "0.7.3"
 source = { virtual = "." }
 dependencies = [
     { name = "kgisuperpy" },

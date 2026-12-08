@@ -21,7 +21,7 @@ def main():
     runtime = args.runtime.resolve()
     runtime.mkdir(parents=True, exist_ok=True)
     log_path = runtime / 'startup.log'
-    from consulting_demo.startup import StartupProgress
+    from exit_radar.startup import StartupProgress
     progress = StartupProgress(args.startup_state, runtime)
     try:
         progress('environment', '檢查 Python 與工作台環境')
@@ -30,9 +30,9 @@ def main():
         if sys.stderr is None:
             sys.stderr = open(os.devnull, 'w', encoding='utf-8')
         progress('loading_application', '載入工作台元件')
-        from consulting_demo.server import existing_url
+        from exit_radar.server import existing_url
         if not args.no_open and not args.browser:
-            from consulting_demo.desktop import run_desktop
+            from exit_radar.desktop import run_desktop
             return run_desktop(runtime, args.port, on_startup=progress)
         url = existing_url(runtime)
         if not url:
@@ -64,7 +64,7 @@ def main():
         progress('ready', '工作台已就緒')
         return 0
     except Exception as error:
-        from consulting_demo.windows_support import capture_failure
+        from exit_radar.windows_support import capture_failure
         evidence = capture_failure(error, runtime, phase='startup_' + progress.stage,
                                    module='webview' if progress.stage in ('webview', 'interface') else 'local_engine')
         progress('failed', evidence['message'] + ' 請查看 startup.log 與 diagnostics。')

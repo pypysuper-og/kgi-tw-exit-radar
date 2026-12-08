@@ -6,7 +6,7 @@ set "radar_exe_hash=7c2fc2b303a4ee3cc14cc17b47bc6e8bca98c78792edd123b846a560da44
 set "radar_system=%SystemRoot%\System32"
 set "radar_root=%~dp0"
 set "radar_step=check Windows and the extracted files"
-if not exist "%radar_root%tools\start_browser.py" goto failed
+if not exist "%radar_root%tools\start_workbench.py" goto failed
 if /i not "%PROCESSOR_ARCHITECTURE%"=="AMD64" if /i not "%PROCESSOR_ARCHITEW6432%"=="AMD64" goto failed
 if not defined EXIT_RADAR_HOME set "EXIT_RADAR_HOME=%LOCALAPPDATA%\KGIExitRadar"
 for %%I in ("%EXIT_RADAR_HOME%") do set "EXIT_RADAR_HOME=%%~fI"
@@ -48,7 +48,7 @@ rmdir "%radar_stage%" 2>nul
 echo Python %radar_version% ready.
 if /i "%~1"=="--prepare-only" exit /b 0
 set "radar_step=start the workbench"
-"%radar_python%" -I -B -X utf8 "%radar_root%tools\start_browser.py" %*
+"%radar_python%" -I -B -X utf8 "%radar_root%tools\start_workbench.py" %*
 if errorlevel 1 goto failed
 exit /b 0
 

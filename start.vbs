@@ -4,6 +4,12 @@ Dim shell, files, root, command, argument, result, quiet, errorCode
 Set shell = CreateObject("WScript.Shell")
 Set files = CreateObject("Scripting.FileSystemObject")
 root = files.GetParentFolderName(WScript.ScriptFullName)
+If WScript.Arguments.Count = 0 Then
+  shell.CurrentDirectory = root
+  result = shell.Run(Quote(shell.ExpandEnvironmentStrings("%SystemRoot%\System32\cmd.exe")) & _
+    " /d /c start.cmd", 1, True)
+  WScript.Quit result
+End If
 quiet = False
 command = Quote(shell.ExpandEnvironmentStrings("%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"))
 command = command & " -NoProfile -NonInteractive -WindowStyle Hidden -File " & Quote(files.BuildPath(root, "tools\first_setup.ps1"))

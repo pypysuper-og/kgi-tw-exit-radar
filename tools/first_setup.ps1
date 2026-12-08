@@ -23,7 +23,7 @@ function Progress([string]$text) {
             $script:form.Size=New-Object Drawing.Size(620,260)
             $script:form.StartPosition='CenterScreen'; $script:form.FormBorderStyle='FixedDialog'
             $script:form.MaximizeBox=$false
-            $script:form.Icon=New-Object Drawing.Icon((Join-Path $root 'consulting_demo\static\workbench.ico'))
+            $script:form.Icon=New-Object Drawing.Icon((Join-Path $root 'exit_radar\static\workbench.ico'))
             $script:form.Font=New-Object Drawing.Font('Microsoft JhengHei UI',11)
             $script:label=New-Object Windows.Forms.Label
             $script:label.SetBounds(25,20,550,85)

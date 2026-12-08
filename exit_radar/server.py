@@ -281,7 +281,7 @@ def run_server(runtime, port=8773, open_browser=False, stop_signal=None, *,
             guard.release()
 
 
-def run_desktop_backend(runtime, port):
+def run_desktop_backend(runtime, port, *, broker_setup_home=None):
     """A private pipe carries the launch receipt and owns the server lifetime."""
     receipt_stream = sys.stdout
     stop = threading.Event()
@@ -315,7 +315,8 @@ def run_desktop_backend(runtime, port):
 
     with redirect_stdout(sys.stderr):
         try:
-            run_server(runtime, port, stop_signal=stop, on_ready=ready, reuse_existing=False)
+            run_server(runtime, port, stop_signal=stop, on_ready=ready, reuse_existing=False,
+                       broker_setup_home=broker_setup_home)
         except Exception as error:
             try:
                 print(json.dumps({'error': str(error)}), file=receipt_stream, flush=True)

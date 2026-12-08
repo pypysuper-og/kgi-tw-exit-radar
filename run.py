@@ -1,4 +1,4 @@
-from consulting_demo.server import main
+from exit_radar.server import main
 
 if __name__ == '__main__':
     import multiprocessing

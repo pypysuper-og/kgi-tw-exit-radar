@@ -1,0 +1,15 @@
+[package]
+name = "exit-radar"
+version = "0.7.3"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = "=2.7.5"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "=2.12.6", features = ["dynamic-acl"] }
+tauri-plugin-dialog = "2"

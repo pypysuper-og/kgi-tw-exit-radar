@@ -58,7 +58,7 @@ def main(argv=None):
             from tkinter import ttk
             window = tk.Tk()
             window.title('日內出場雷達 · 正在啟動')
-            icon = ROOT / 'consulting_demo/static/workbench.ico'
+            icon = ROOT / 'exit_radar/static/workbench.ico'
             if icon.is_file():
                 window.iconbitmap(default=str(icon))
             window.configure(background='white')
@@ -131,7 +131,7 @@ def main(argv=None):
                 time.sleep(.1)
         return result
     except Exception as error:
-        from consulting_demo.windows_support import capture_failure
+        from exit_radar.windows_support import capture_failure
         evidence = capture_failure(error, runtime, phase=phase,
                                    module='tkinter' if phase == 'bootstrap_ui' else 'pythonw')
         text = evidence['message'] + '\n\n紀錄：' + str(runtime / 'diagnostics')

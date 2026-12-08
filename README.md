@@ -8,8 +8,8 @@
 
 ## 三步開始
 
-1. [下載日內出場雷達](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.2/Exit-Radar-0.7.2.zip)，完整解壓到可寫入的本機資料夾。
-2. 雙擊 **`start.cmd`**。首次會自動準備專用 Python，完成後在預設瀏覽器開啟工作台。
+1. [下載 Windows 執行包](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.3/Exit-Radar-0.7.3.zip)，完整解壓到可寫入的本機資料夾。
+2. 雙擊 **`start.cmd`**。首次會自動準備專用 Python，完成後開啟 **Tauri 桌面工作台**。
 3. 按 **「先看 90 秒展示」**，看懂進場、部位變化與出場流程；想自己操作，再選 **「本機演練」**。
 
 首次準備需要網路，之後會沿用已準備好的 Python。90 秒展示與本機演練可離線使用。[版本下載與更新說明](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases)
@@ -46,7 +46,7 @@
 
 ## 安裝、更新與結束程式
 
-主要入口為 **Windows 11 x64** 的 `start.cmd`。它會從 Python 官網下載約 11 MB 的 Python 3.13.17，驗證 SHA-256，放進 `%LOCALAPPDATA%\KGIExitRadar` 的私人目錄。雙擊同一份程式會喚回原工作台；啟動器會自動選擇可用的本機連接埠。
+主要入口為 **Windows 11 x64** 的 `start.cmd`。它會從 Python 官網下載約 11 MB 的 Python 3.13.17，驗證 SHA-256，放進 `%LOCALAPPDATA%\KGIExitRadar`。執行包已附 Tauri 視窗程式，使用 Windows 的 WebView2。如果同一帳本已開啟，啟動器會提示使用原實例。程式會自動選擇可用的本機連接埠。
 
 使用券商行情或交易時，在登入畫面按 **「準備券商元件」** 安裝鎖定版本的 SuperPy。畫面會顯示進度，準備成功後再由你登入。這個步驟不會送出登入或委託。
 
@@ -54,7 +54,13 @@
 
 ### 瀏覽器入口
 
-已安裝並允許執行 **Python 3.13 x64** 時，在程式資料夾開啟終端機，執行以下指令即可使用合成展示與離線演練。
+想改用瀏覽器時，先正常結束原工作台，再在程式資料夾開啟終端機，執行：
+
+```powershell
+.\start.cmd --browser
+```
+
+從 GitHub 自動產生的原始碼 ZIP 開始，也可以用上述指令。已備妥 **Python 3.13 x64** 的開發者可直接執行以下指令開啟離線功能。
 
 ```powershell
 py -3.13 -B -X utf8 run.py --open
@@ -67,13 +73,13 @@ uv run --locked --python 3.13.5 python -B -X utf8 run.py --open
 ```
 
 <details>
-<summary>Windows 啟動問題與舊桌面入口</summary>
+<summary>Windows 啟動問題與原始碼建置</summary>
 
-`start.cmd` 失敗時會保留視窗並顯示卡住的步驟。可查看 `%LOCALAPPDATA%\KGIExitRadar` 下的 `setup.log`、`startup.log` 或 `broker-setup.log`。下載中斷可檢查網路後重試。
+雙擊 `start.cmd` 失敗時會保留視窗並顯示卡住的步驟。可查看 `%LOCALAPPDATA%\KGIExitRadar` 下的 `setup.log`、`startup.log`、`broker-setup.log` 或帳本資料夾內的 `tauri-startup.log`。下載中斷可檢查網路後重試。
 
 若 Windows 政策阻擋入口或原生元件，請保留原有安全設定。已核准安裝 Python 的環境可使用上方的[瀏覽器入口](#瀏覽器入口)開啟離線功能。
 
-舊桌面視窗仍可透過 `start.vbs` 開啟，首次準備需要 Windows 允許 PowerShell 腳本，另會取得 WebView2。改從已使用的舊資料夾啟動或使用 `start.cmd --runtime "帳本資料夾"`，可明確指定原帳本。
+程式來源集中在 `exit_radar/`，Tauri 視窗在 `src-tauri/`。需自行建置桌面版時，先備妥 [Tauri 的 Windows 建置環境](https://v2.tauri.app/start/prerequisites/#windows)，再執行 `cargo build --release --locked --manifest-path src-tauri/Cargo.toml`，將產生的 `exit-radar.exe` 放到專案的 `desktop/`。使用 `start.cmd --runtime "帳本資料夾"` 可明確指定原帳本。
 
 </details>
 
@@ -81,13 +87,13 @@ uv run --locked --python 3.13.5 python -B -X utf8 run.py --open
 
 帳本與操作紀錄保存在本機，公開版本不附帳號、憑證或交易資料。模擬出場紀錄依帳號分開保存，沿用既有 SQLite 帳本格式。
 
-已使用合成資料驗證展示、出場規則、舊帳本接續及 Windows 瀏覽器入口。正式券商登入、即時對帳與實單，以及 Smart App Control 啟用下的完整流程，仍需另行驗證。
+已使用合成資料驗證展示、出場規則、舊帳本接續、Tauri 桌面及瀏覽器入口。正式券商登入、即時對帳與實單，以及 Smart App Control 啟用下的完整流程，仍需另行驗證。
 
 歡迎透過 [Issues](https://github.com/pypysuper-og/kgi-tw-exit-radar/issues) 提供使用情境、版本與重現步驟。附上畫面或錯誤紀錄前，請移除帳號、憑證與個人交易資料。
 
 ## 授權與相關資源
 
-專案程式碼、文件與隨附圖像採 [MIT License](LICENSE)。字型保留各自的 SIL Open Font License 1.1 授權：[Montserrat](consulting_demo/static/fonts/Montserrat-OFL.txt)、[Source Han Sans TW](consulting_demo/static/fonts/SourceHanSans-LICENSE.txt)。
+專案程式碼、文件與隨附圖像採 [MIT License](LICENSE)。字型保留各自的 SIL Open Font License 1.1 授權：[Montserrat](exit_radar/static/fonts/Montserrat-OFL.txt)、[Source Han Sans TW](exit_radar/static/fonts/SourceHanSans-LICENSE.txt)。
 
 KGI SuperPy SDK、Microsoft WebView2 與其他相依套件依各自授權及服務條款使用。MIT 不替代券商的 API 使用資格。
 
