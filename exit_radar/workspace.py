@@ -130,6 +130,8 @@ class Workspace:
         self.venue = saved['venue'] if saved else {}
         self.manual_fills = saved.get('manual_fills', []) if saved else []
         self.quotes = saved['quotes'] if saved else {}
+        # A fresh book supplies finite simulated liquidity. Never edit the recorded quote.
+        self.paper_depth = {}
         self.events = saved['events'] if saved else []
         self.faults = {}
         self.contracts = saved['contracts'] if saved else (reference_data or self._contracts())
@@ -325,7 +327,7 @@ class Workspace:
         quote = self.quotes.get(symbol)
         if (quote and symbol in self.fresh_symbols
                 and 0 <= (self.clock - datetime.fromisoformat(quote['at'])).total_seconds() <= 6):
-            return quote
+            return quote if self.live else self.paper_depth.get(symbol)
         return None
 
     def _match(self, row, *, deliver=True, finish=False):
@@ -361,8 +363,7 @@ class Workspace:
             qty = 1000
             row['held'] = True
         if qty:
-            if q is not None and self.live and cmd['purpose'] == 'ENTRY':
-                # The same displayed size cannot fill again on each subsequent trade.
+            if q is not None and not getattr(self, 'broker_execution', False):
                 q['ask_shares' if buying else 'bid_shares'] -= qty
             execution = dict(id=uuid4().hex, shares=qty, price=str(price), at=self.clock.isoformat())
             row['executions'].append(execution)
@@ -442,6 +443,8 @@ class Workspace:
         if previous and source_at < datetime.fromisoformat(previous['at']):
             return False
         self.quotes[row['symbol']] = q
+        if not self.live:
+            self.paper_depth[row['symbol']] = q.copy()
         self.fresh_symbols.add(row['symbol'])
         self.recorder.emit('accepted_trade', dict(symbol=row['symbol'], **q))
         resting = tuple(self.venue.values())

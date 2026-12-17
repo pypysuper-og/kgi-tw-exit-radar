@@ -8,7 +8,7 @@ import json
 from .trading_time import TZ
 
 from .workspace import Workspace
-from .sdk_session import (contract_for_day, BoundaryError, raw_quote_time, quote_flags,
+from .sdk_session import (contract_for_day, BoundaryError, raw_quote_time, raw_exit_market, quote_flags,
                           regular_match, match_volume, number)
 from .prices import align
 from .external_positions import classify_credit_fills, credit_entry_condition, credit_report_balances
@@ -45,25 +45,27 @@ def historical_order(row, day):
 
 class LiveWorkspace(Workspace):
     def __init__(self, runtime, **kwargs):
-        self.paper_depth = {}
         super().__init__(runtime, live=True, **kwargs)
         if not getattr(self, 'broker_execution', False):
+            self.paper_notices = {}
             self.paper_stale_seconds = self.state['config']['stale_seconds']
 
     def _paper_book(self, symbol):
         book = self.paper_depth.get(symbol)
-        if (book and book['generation'] == self.connection_generation
+        if (book and 'ask' in book and book['generation'] == self.connection_generation
                 and 0 <= (self.clock - book['received']).total_seconds() <= self.paper_stale_seconds):
             return book
         return None
 
     def _matching_depth(self, cmd):
-        if cmd['purpose'] == 'ENTRY' and not getattr(self, 'broker_execution', False):
-            return self._paper_book(cmd['symbol'])
-        return super()._matching_depth(cmd)
+        if getattr(self, 'broker_execution', False):
+            return super()._matching_depth(cmd)
+        if cmd['purpose'] != 'ENTRY' and super()._matching_depth(cmd) is None:
+            return None
+        return self._paper_book(cmd['symbol'])
 
     def accept_paper_quote(self, event):
-        """Local fills use the current connection's book. Only trades update the exit engine."""
+        """Match against the current connection's book. Notices change phase, never last price."""
         if getattr(self, 'broker_execution', False) or not self.online or event['generation'] != self.connection_generation:
             return False
         raw = event['raw']
@@ -73,13 +75,39 @@ class LiveWorkspace(Workspace):
             return False
         received = datetime.fromisoformat(event['received_at'])
         source = raw_quote_time(raw, received)
-        flags = quote_flags(raw)
         if (not source or source.date() != self.clock.date() or received.date() != self.clock.date()
-                or not flags or not regular_match(flags)
                 or (self.clock - received).total_seconds() > self.paper_stale_seconds):
             return False
         # Keep source ordering per stream, without subtracting two different machines' clocks.
         kind = number(raw.get('data_type', -1))
+        if kind not in (1, 2):
+            return False
+        notice = self.paper_notices.get(symbol)
+        if (notice and notice['generation'] == self.connection_generation
+                and (source <= notice['source'] or received < notice['received'])):
+            return False
+        previous = self.paper_depth.get(symbol)
+        older_book = (previous and previous['generation'] == self.connection_generation
+                      and (source < previous['source'] or received < previous['received']))
+        trade = self.quotes.get(symbol) if symbol in self.fresh_symbols else None
+        older_trade = (trade and (source < datetime.fromisoformat(trade['exchange_at'])
+                                  or received < datetime.fromisoformat(trade['at'])))
+        flags = quote_flags(raw)
+        volume = match_volume(raw) if kind == 2 else 0
+        stamp = dict(source=source, received=received, generation=self.connection_generation)
+        if not flags or not regular_match(flags) or (kind == 2 and not volume):
+            # A pause applies to both streams. A later trade cannot refresh the withdrawn book.
+            if not older_book:
+                self.paper_depth.pop(symbol, None)
+            self.paper_notices[symbol] = stamp
+            # Receipt age was checked locally. Use the exchange clock only to decode the phase.
+            evidence = raw_exit_market(raw, source)
+            if evidence and not older_trade:
+                self.clock = max(self.clock, received)
+                self._send('EXIT_MARKET', symbol=symbol, source_at=received.isoformat(),
+                           market_phase=evidence[1])
+                self._drain()
+            return False
         low, high = Decimal(contract['low']), Decimal(contract['high'])
 
         def checked_price(value):
@@ -89,11 +117,11 @@ class LiveWorkspace(Workspace):
             return str(price)
 
         if kind == 1:
-            previous = self.paper_depth.get(symbol)
-            if (previous and previous['generation'] == self.connection_generation
-                    and (source < previous['source'] or received < previous['received'])):
+            if older_book:
                 return False
-            book = dict(source=source, received=received, generation=self.connection_generation)
+            # Retire the superseded prices even when validation of their replacement fails.
+            self.paper_depth[symbol] = stamp
+            book = stamp.copy()
             for side in ('bid', 'ask'):
                 prices, volumes = raw.get(side + '_prices'), raw.get(side + '_volumes')
                 size = number(volumes[0]) if volumes else 0
@@ -112,10 +140,7 @@ class LiveWorkspace(Workspace):
             if self._commands:
                 self._drain()
             return False
-        if kind != 2 or not (volume := match_volume(raw)):
-            return False
-        previous = self.quotes.get(symbol, {}).get('exchange_at')
-        if previous and source < datetime.fromisoformat(previous):
+        if older_trade:
             return False
         price = checked_price(raw['close'])
         self.clock = max(self.clock, received)

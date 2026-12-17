@@ -529,6 +529,7 @@ class BrokerRuntime:
             self.work.fresh_symbols.discard(symbol)
             if self.service.startup_mode == 'paper':
                 self.work.paper_depth.pop(symbol, None)
+                self.work.paper_notices.pop(symbol, None)
             self.work.quotes.pop(symbol, None)
             self.quote_receipts.pop(symbol, None)
             self._update_reference()
