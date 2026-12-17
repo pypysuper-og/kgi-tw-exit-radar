@@ -35,12 +35,20 @@
   <section class="metrics" aria-label="損益與部位"><div><span>未實現淨損益試算</span><strong id="unrealized">$0</strong><small id="unrealized-basis"></small></div><div id="realized-metric"><span>已實現淨損益試算</span><strong id="realized">$0</strong></div><div><span id="position-count-label">持有部位 / 已了結</span><strong id="position-count">0 / 0</strong></div></section>
   <div class="workspace">
     <aside id="entry-panel" class="entry-panel panel" aria-label="新增進場委託">
-      <div class="panel-heading"><h2>新增進場委託</h2><span class="subtle">一般股票 · 整股</span></div>
+      <div class="panel-heading">
+        <h2 id="entry-title">新增進場委託</h2><span id="entry-scope" class="subtle">一般股票 · 整股</span>
+        <div id="paper-entry-mode" role="group" aria-label="本機進場方式" hidden>
+          <button type="button" id="paper-order-mode" aria-pressed="true">模擬下單</button>
+          <button type="button" id="paper-fill-mode" aria-pressed="false">指定價建倉</button>
+        </div>
+      </div>
       <form id="open-form">
         <div class="symbol-heading"><label for="symbol">股票</label><button id="watch-open" type="button" class="text-button">股票清單 ↗</button></div><select id="symbol"><option value="2330">2330 台積電</option><option value="2317">2317 鴻海</option><option value="2454">2454 聯發科</option></select>
         <p id="symbol-eligibility" class="eligibility-label"></p><div class="quote-line"><span>最新價</span><strong id="quote-price">—</strong><span id="quote-state"></span></div>
         <div class="two-fields"><label>當沖類型<select id="daytrade-type"><option value="cash">現股當沖</option><option value="credit">資券當沖</option></select></label><label>進場方向<select id="side"><option value="LONG">做多 · 現股買進</option><option value="SHORT">做空 · 當沖先賣</option></select></label></div>
-        <div class="two-fields"><label>價格方式<select id="price-type"><option value="LMT">限價</option><option value="MKT">市價</option><option value="LimitUp">漲停價</option><option value="LimitDown">跌停價</option><option value="Reference">平盤價</option></select></label><label>委託效期<select id="entry-tif"><option value="ROD">ROD · 當日有效</option><option value="IOC">IOC · 餘量取消</option><option value="FOK">FOK · 全成或全取消</option></select></label></div><div class="two-fields"><label>委託張數<input id="lots" type="number" min="1" step="1" value="1" required></label><label><span id="price-label">進場限價</span><input id="price" type="number" min="0.01" step="any" value="100" required></label></div>
+        <p id="paper-fill-info" hidden>依指定價格全數成交，不等買賣盤。<br>停利停損等候新的成交行情。<strong id="paper-pending" role="status"></strong></p>
+        <div class="two-fields" id="order-terms"><label>價格方式<select id="price-type"><option value="LMT">限價</option><option value="MKT">市價</option><option value="LimitUp">漲停價</option><option value="LimitDown">跌停價</option><option value="Reference">平盤價</option></select></label><label>委託效期<select id="entry-tif"><option value="ROD">ROD · 當日有效</option><option value="IOC">IOC · 餘量取消</option><option value="FOK">FOK · 全成或全取消</option></select></label></div>
+        <div class="two-fields"><label><span id="lots-label">委託張數</span><input id="lots" type="number" min="1" step="1" value="1" required></label><label><span id="price-label">進場限價</span><input id="price" type="number" min="0.01" step="any" value="100" required></label></div>
         <div class="target-preview"><div><span>淨停利目標</span><strong id="take-price">—</strong></div><div><span>最早保護觸發</span><strong id="stop-price">—</strong></div></div>
         <p id="price-range" class="hint"></p>
         <button type="submit" id="open-submit" class="primary full-width">送出模擬進場委託</button>

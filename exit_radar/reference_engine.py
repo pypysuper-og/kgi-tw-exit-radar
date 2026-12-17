@@ -116,6 +116,8 @@ def reduce(state, event):
     updated, commands = base_reduce(prepared, base_event)
     if event['type'] == 'MANUAL_OPEN':
         spec = dict(price_type=event.get('price_type', 'LMT'), tif=event.get('tif', 'ROD'))
+        if event.get('paper_fill') and not event.get('broker_scope'):
+            spec['paper_fill'] = True
         ticket = updated.get('open_requests', {}).get(event['ticket'], event['ticket'])
         unit = updated['units'][ticket]
         unit['entry_spec'] = spec

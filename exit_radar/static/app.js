@@ -4,6 +4,7 @@ const states = {WAIT_ENTRY:'等待進場',ENTRY_PENDING:'進場待確認',EXTERN
 const orderStates = {WORKING:'委託中',PARTIAL:'部分成交',WAIT_ACK:'等待單號',CANCEL_PENDING:'撤單待確認',WAIT_FILL_DETAILS:'終態待成交明細',FILLED:'已成交',CANCELLED:'已取消',REJECTED:'已拒絕'};
 const purposes = {ENTRY:'進場',TP:'停利',STOP_ROD:'停損限價 ROD',IOC:'停損 IOC',MARKET_ROD:'市價 ROD 出場',EXTREME:'停板限價 ROD 出場'};
 const purposeText=order=>{
+  if(order.paper_fill)return '指定價建倉';
   if(order.purpose==='TIMED_ROD')return '限定時間出場 · '+(order.side==='LONG'?'賣一':'買一')+'限價 ROD';
   if(order.exit_stage==='CLOSING')return '最後一盤 · 停板限價 ROD';
   return order.exit_trigger?.reason==='LIMIT_GUARD'&&order.purpose==='IOC'?'停板保護 · 市價 IOC':(purposes[order.purpose]||order.purpose);
@@ -43,6 +44,11 @@ let selectedControl=null,workingSignature='',settingsRun='';
 let simulationBook='',seenSimulationExits=new Set(),simulationHistorySignature=null;
 const hybridMode=()=>state?.broker?.startup_mode==='hybrid';
 const accountMode=()=>hybridMode()||state?.broker?.startup_mode==='broker';
+const paperMode=()=>state?.broker?.startup_mode==='paper'&&['offline','paper'].includes(state.mode)&&!state.broker.read_only;
+let paperFillRun=null;
+const directEntry=()=>paperMode()&&paperFillRun===state.run_id;
+const entryPriceType=()=>directEntry()?'LMT':$('price-type').value;
+labels['/api/paper-position']='指定價建倉';
 const monitorPanel=document.querySelector('.position-panel'), recordsPanel=document.querySelector('.records'), reportPanel=$('broker-reports'),workingPanel=$('working-panel');
 const showcasePanel=$('showcase-panel');
 let showcaseActive=false;
@@ -127,10 +133,11 @@ function entryProblem(){
   if(state.symbol_holds?.[symbol])return state.symbol_holds[symbol];
   if(state.mode==='broker'&&c.snapshot_day)return '出場價格資料已核實，進場資格仍待確認';
   if(state.units.some(u=>u.symbol===symbol&&creditPosition(u)===creditEntry()&&u.side!==side&&(u.position>0||state.orders.some(o=>o.unit===u.ticket&&o.purpose==='ENTRY'&&!o.terminal))))return '同標的與交易別有反向部位或未結進場單';
-  if(b.quote_source==='live'&&!quote()?.fresh)return '等待本次連線的有效成交行情';
-  if($('price-type').value==='LMT'){
+  if(b.startup_mode==='paper'&&b.read_only)return '唯讀驗證期間無法建立模擬部位';
+  if(!paperMode()&&b.quote_source==='live'&&!quote()?.fresh)return '等待本次連線的有效成交行情';
+  if(entryPriceType()==='LMT'){
     const price=Number($('price').value);
-    if(!price||price<Number(c.low)||price>Number(c.high))return '請輸入當日漲跌停範圍內的合法限價';
+    if(!price||price<Number(c.low)||price>Number(c.high))return directEntry()?'請輸入當日漲跌停範圍內的成交價':'請輸入當日漲跌停範圍內的合法限價';
   }
   return '';
 }
@@ -164,7 +171,7 @@ function applyControls(){
   $('working-refresh').disabled=accountMode()&&(broker.status!=='connected'||!broker.account_key);
   document.querySelectorAll('[data-order-action]').forEach(b=>b.disabled=!!broker.read_only||actual&&(broker.status!=='connected'||state.mode!=='broker'||broker.monitoring?.status==='disabled'));
   $('order-control-submit').disabled=!!broker.read_only||actual&&(broker.status!=='connected'||state.mode!=='broker'||broker.monitoring?.status==='disabled');
-  $('price').disabled=$('price-type').value!=='LMT';
+  $('price').disabled=entryPriceType()!=='LMT';
   for(const id of ['play-button','step-button','new-run','speed','seek-submit','quote-submit','fault-submit','holdings-submit','recording-import','csv-import','disconnect','reconnect'])$(id).disabled=live||accountMode();
 }
 
@@ -312,13 +319,14 @@ function positionQuote(symbol,market){
   const hasPrice=Number.isFinite(Number(market?.last))&&Number(market.last)>0;
   const fresh=hasPrice&&!!market.fresh;
   const rejected=!fresh&&receipt?.consecutive_rejections>0;
-  let note=hasPrice?quoteTime(market.at):'等待行情';
+  const tradeAt=market?.exchange_at||market?.at;
+  let note=hasPrice?quoteTime(tradeAt):'等待行情';
   if(rejected)note=hasPrice?note+' · 時間戳未通過':'成交已收到，時間戳未通過';
   else if(!hasPrice&&feed)note=feed.connection==='recovering'?'行情重連中':
     feed.connection==='disconnected'?'行情尚未連線':receipt?.subscription==='confirmed'?
       '已訂閱，等待首筆有效成交':'行情訂閱待確認';
   const price=hasPrice?fmt(market.last,2):'—';
-  return {hasPrice,fresh,rejected,note,price,at:market?.at||'',
+  return {hasPrice,fresh,rejected,note,price,at:tradeAt||'',
           label:hasPrice?(fresh?'成交價':'最後成交'):'',value:hasPrice?market.last:null};
 }
 function exitStatus(unit,quote){
@@ -408,7 +416,7 @@ function renderUnrealized(active,positions){
 function defaults(force=false){
   if(!state)return;
   let needsPreview=false;
-  const symbol=$('symbol').value,c=state.contracts?.[symbol],q=quote(),kind=$('price-type').value;
+  const symbol=$('symbol').value,c=state.contracts?.[symbol],q=quote(),kind=entryPriceType();
   if(c){
     $('price').min=c.low;$('price').max=c.high;
     if(force||lastSymbol!==symbol){
@@ -417,7 +425,7 @@ function defaults(force=false){
       lastSymbol=symbol;needsPreview=true;
     }
     if(kind!=='LMT')$('price').value=kind==='MKT'?'':c[{LimitUp:'high',LimitDown:'low',Reference:'reference'}[kind]]||'';
-    $('price-label').textContent=kind==='MKT'?'市價（成交後計算）':kind==='LMT'?'進場限價':'委託參考價格';
+    $('price-label').textContent=directEntry()?'指定成交價':kind==='MKT'?'市價（成交後計算）':kind==='LMT'?'進場限價':'委託參考價格';
   }
   if(lastRun!==state.run_id){
     lastRun=state.run_id;needsPreview=true;
@@ -428,7 +436,7 @@ function defaults(force=false){
 }
 async function preview(){
   if(!token||backendGone||closing)return;const serial=++previewSerial;
-  if($('price-type').value==='MKT'){$('take-price').textContent='成交後計算';$('stop-price').textContent='成交後計算';$('price-range').textContent='市價以成交回報確認成本；額度以當日漲停價預占。';return}
+  if(entryPriceType()==='MKT'){$('take-price').textContent='成交後計算';$('stop-price').textContent='成交後計算';$('price-range').textContent='市價以成交回報確認成本；額度以當日漲停價預占。';return}
   try{
     const p=await request('/api/preview',{symbol:$('symbol').value,side:$('side').value,daytrade_type:$('daytrade-type').value,price:$('price').value,lots:Number($('lots').value)});
     if(serial!==previewSerial)return;
@@ -500,13 +508,31 @@ function renderBroker(){
   if(broker.startup_mode&&$('initial-mode-dialog').open)$('initial-mode-dialog').close();
   $('execution-label').textContent=hybrid?'真實部位・模擬出場 · 券商委託唯讀':broker.read_only?'唯讀驗證 · 禁止券商送單、改單及撤單':actual?'實單模式 · '+environment+' · '+(broker.account_label||'尚未選定證券帳號'):'本機演練 · 不會送至券商';
   $('execution-label').classList.toggle('live',actual);
-  $('open-submit').textContent=actual?(broker.environment==='production'?'送出正式進場委託':'送出測試進場委託'):'送出模擬進場委託';
+  if(!paperMode()||paperFillRun!==state.run_id)paperFillRun=null;
+  const direct=directEntry();
+  $('paper-entry-mode').hidden=!paperMode();
+  $('entry-title').textContent=paperMode()?'本機進場':'新增進場委託';
+  $('entry-scope').hidden=paperMode();
+  $('paper-order-mode').setAttribute('aria-pressed',String(!direct));
+  $('paper-fill-mode').setAttribute('aria-pressed',String(direct));
+  $('order-terms').hidden=direct;
+  $('lots-label').textContent=direct?'建倉張數':'委託張數';
+  $('paper-fill-info').hidden=!direct;
+  if(direct){
+    const pending=state.orders.filter(o=>o.symbol===$('symbol').value&&o.purpose==='ENTRY'&&!o.terminal)
+      .reduce((shares,o)=>shares+o.qty-o.filled,0);
+    const reminder=pending?'同股另有 '+fmt(pending/1000)+' 張進場委託，建倉後仍可能成交。':'';
+    if($('paper-pending').textContent!==reminder)$('paper-pending').textContent=reminder;
+  }
+  $('open-submit').textContent=actual?(broker.environment==='production'?'送出正式進場委託':'送出測試進場委託'):direct?'建立模擬部位':'送出模擬進場委託';
   $('open-submit').classList.toggle('danger',actual&&broker.environment==='production');
   const entryProblemText=entryProblem(),entrySymbol=$('symbol').value;
   const entryVisible=!document.body.classList.contains('entry-collapsed')&&!document.body.classList.contains('canvas-expanded');
   $('execution-note').textContent=hybrid?'成交與庫存來自券商，出場訊號保存在本機。':entryVisible&&entryProblemText?
     '進場'+(entrySymbol?' '+entrySymbol:'')+' · '+entryProblemText:
     actual?'實單以券商成交回報更新部位；原有持股保留為基準。':
+      direct?'指定價只記入模擬部位，不會改變市場行情。':
+      live&&paperMode()&&!quote()?.fresh?'依有效買賣盤撮合。無對手盤時 ROD 等候，IOC 和 FOK 立即取消。':
       live?'即時行情 · 本機撮合，不送至券商。':'離線行情 · 登入後可接收即時行情。';
   const accounts=JSON.stringify(broker.accounts||[]);
   if(accounts!==accountSignature){
@@ -651,6 +677,7 @@ function render(){
   const toolQuote=positionQuote($('symbol').value,quote());
   $('quote-price').textContent=toolQuote.price;
   $('quote-state').textContent=[toolQuote.label,toolQuote.note].filter(Boolean).join(' · ');
+  $('quote-state').title=quote()?.exchange_at?'行情時間 '+quoteTime(quote().exchange_at)+'，本機收到 '+quoteTime(quote().at):'';
   $('config-summary').textContent='淨停利 '+fmt(Number(state.config.take_profit)*100,2)+'% · 淨停損 '+fmt(Number(state.config.stop_loss)*100,2)+'% · 停板前 '+(state.config.limit_guard_ticks??3)+' 檔';
   const recording=state.recording;
   if(recording)$('recording-status').textContent=(recording.error?'寫入異常：'+recording.error:recording.dropped?'紀錄有缺口：'+recording.dropped+' 筆未保存':'背景紀錄中 · 已保存 '+fmt(recording.written)+' 筆')+'；待寫入 '+fmt(recording.queued)+' 筆。';
@@ -868,7 +895,36 @@ async function startShutdown(){
 $('lots').addEventListener('input',()=>{clearTimeout(previewTimer);previewTimer=setTimeout(preview,200)});
 $('daytrade-type').addEventListener('change',render);
 $('symbol').addEventListener('change',()=>{defaults(true);render()});$('side').addEventListener('change',()=>{preview();applyControls()});$('price-type').addEventListener('change',()=>{defaults(true);preview();applyControls()});$('price').addEventListener('input',()=>{clearTimeout(previewTimer);previewTimer=setTimeout(()=>{preview();applyControls()},200)});
-$('open-form').addEventListener('submit',e=>{e.preventDefault();act(async()=>{await command('/api/open',{symbol:$('symbol').value,side:$('side').value,daytrade_type:$('daytrade-type').value,lots:Number($('lots').value),price:$('price').value,price_type:$('price-type').value,tif:$('entry-tif').value});message(state.mode==='broker'?'進場要求已保存，等待券商受理與成交回報。':'模擬進場已處理，可於「帳本與紀錄」查看結果。')})});
+function selectPaperEntry(direct){
+  if(!paperMode()||direct===directEntry())return;
+  paperFillRun=direct?state.run_id:null;
+  if(direct&&!$('price').value)defaults(true);
+  render();preview();
+  if(direct){$('price').focus();$('price').select()}
+}
+$('paper-order-mode').addEventListener('click',()=>selectPaperEntry(false));
+$('paper-fill-mode').addEventListener('click',()=>selectPaperEntry(true));
+$('open-form').addEventListener('submit',e=>{
+  e.preventDefault();
+  act(async()=>{
+    const direct=directEntry(),paper=paperMode();
+    const body={symbol:$('symbol').value,side:$('side').value,daytrade_type:$('daytrade-type').value,
+                lots:Number($('lots').value),price:$('price').value};
+    if(paper)body.run_id=state.run_id;
+    if(!direct)Object.assign(body,{price_type:$('price-type').value,tif:$('entry-tif').value});
+    const result=await command(direct?'/api/paper-position':'/api/open',body);
+    if(!paper){message('進場要求已保存，等待券商受理與成交回報。');return}
+    const filled=result?.filled||0;
+    if(direct&&filled===body.lots*1000){
+      message(body.symbol+' 已按指定價 '+fmt(body.price,2)+' 元建立模擬部位，本次 '+body.lots+' 張。');return;
+    }
+    const summary=body.symbol+' 模擬委託'+(filled?'已成交 '+fmt(filled)+' 股':'尚未成交');
+    if(result?.terminal==='FILLED')message(summary+'。');
+    else if(result?.terminal==='CANCELLED')message(summary+'，'+body.tif+(filled?' 餘量已取消。':' 已取消。'));
+    else if(result?.terminal==='REJECTED')message(body.symbol+' 模擬委託已拒絕。',true);
+    else message(summary+'，'+(filled?'餘量':'')+'等待撮合，可至「在途委託」查看或撤單。');
+  });
+});
 $('play-button').addEventListener('click',()=>act(()=>command('/api/control',{action:'play'})));$('step-button').addEventListener('click',()=>act(()=>command('/api/control',{action:'step'})));$('speed').addEventListener('change',()=>act(()=>command('/api/control',{action:'speed',value:Number($('speed').value)})));
 $('new-run').addEventListener('click',()=>act(async()=>{if(!confirm('建立新帳本？原帳本與未完成狀態會保留，畫面將切換至新帳本。'))return;await command('/api/new');lastSymbol='';$('tools-dialog').close();message('已建立新帳本，原帳本仍保留。')}));
 $('fault-submit').addEventListener('click',()=>act(async()=>{await command('/api/fault',{symbol:$('symbol').value,kind:$('fault-kind').value});message('已套用目前股票的異常測試情境。')}));

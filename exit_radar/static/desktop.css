@@ -88,6 +88,12 @@ main{display:flex;flex-direction:column;flex:1;min-height:0;max-width:none;width
 /* Consistently aligned order form with readable compact labels. */
 .entry-panel{padding:16px;overflow-y:auto}.entry-panel>.panel-heading{margin-bottom:12px}
 .entry-panel .panel-heading .subtle{font-size:var(--type-caption)}
+#paper-entry-mode:not([hidden]){display:flex;gap:2px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:2px}
+#paper-entry-mode button{background:transparent;color:var(--muted);border:0;box-shadow:none;padding:5px 9px;line-height:1.35;white-space:nowrap;border-radius:6px}
+#paper-entry-mode button[aria-pressed="true"]{background:var(--blue);color:white;font-weight:600}
+#paper-entry-mode button:hover:not(:disabled,[aria-pressed="true"]){color:var(--blue)}
+#paper-fill-info{font-size:var(--type-label);line-height:1.65;color:var(--blue);background:var(--bg);padding:8px 10px;margin:0 0 8px;border-radius:6px}
+#paper-pending:not(:empty){display:block;color:#904012;margin-top:3px}
 .entry-panel label{margin:0 0 8px;font-size:var(--type-label)}
 .entry-panel input,.entry-panel select{height:35px;font-size:var(--type-body)}.entry-panel .two-fields{gap:10px}
 .symbol-heading{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:5px}.symbol-heading label{margin:0}.symbol-heading button{font-size:var(--type-caption);padding:0}

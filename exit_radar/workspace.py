@@ -298,7 +298,7 @@ class Workspace:
             available = max(0, unit['opened'] - unit['closed'] - reserved)
             if cmd['shares'] > available:
                 raise ValueError('平倉量超過已確認部位扣除在途預留')
-        fault = self.faults.pop(cmd['symbol'], '')
+        fault = '' if cmd.get('paper_fill') else self.faults.pop(cmd['symbol'], '')
         row = dict(command=cmd, broker_id='SIM-' + cmd['id'], executions=[],
                    terminal=None, fault=fault, held=False, withheld=False,
                    due=(self.clock + timedelta(seconds=3)).isoformat() if fault == 'delay' else None)
@@ -320,30 +320,50 @@ class Workspace:
     def _filled(self, row):
         return sum(x['shares'] for x in row['executions'])
 
+    def _matching_depth(self, cmd):
+        symbol = cmd['symbol']
+        quote = self.quotes.get(symbol)
+        if (quote and symbol in self.fresh_symbols
+                and 0 <= (self.clock - datetime.fromisoformat(quote['at'])).total_seconds() <= 6):
+            return quote
+        return None
+
     def _match(self, row, *, deliver=True, finish=False):
         if row['terminal'] or (row['held'] and not finish):
             return
         if row['due'] and self.clock < datetime.fromisoformat(row['due']):
             return
         cmd = row['command']
-        if not self.online or cmd['symbol'] not in self.fresh_symbols:
-            return
-        q = self.quotes.get(cmd['symbol'])
-        if not q or (self.clock - datetime.fromisoformat(q['at'])).total_seconds() > 6:
+        if not self.online:
             return
         buying = cmd['side'] == 'LONG'
-        price = D(q['ask'] if buying else q['bid'])
-        available = q['ask_shares'] if buying else q['bid_shares']
-        eligible = price > 0 and (cmd.get('price_type') == 'MKT' or
-                                 (price <= D(cmd['price']) if buying else price >= D(cmd['price'])))
         remaining = cmd['shares'] - self._filled(row)
-        qty = min(remaining, (max(0, available) // 1000) * 1000) if eligible else 0
+        q = None
+        if cmd.get('paper_fill') and cmd['purpose'] == 'ENTRY':
+            # A user-specified fill is a venue execution, never a market quote.
+            price, qty = D(cmd['price']), remaining
+        else:
+            q = self._matching_depth(cmd)
+            if q is None:
+                # A resting entry can wait. Immediate orders must finish on this attempt.
+                if cmd['purpose'] != 'ENTRY' or cmd['tif'] == 'ROD':
+                    return
+                price, qty = D(0), 0
+            else:
+                price = D(q['ask'] if buying else q['bid'])
+                available = q['ask_shares'] if buying else q['bid_shares']
+                eligible = price > 0 and (cmd.get('price_type') == 'MKT' or
+                                         (price <= D(cmd['price']) if buying else price >= D(cmd['price'])))
+                qty = min(remaining, (max(0, available) // 1000) * 1000) if eligible else 0
         if cmd['tif'] == 'FOK' and qty < remaining:
             qty = 0
         if row['fault'] == 'partial' and cmd['tif'] != 'FOK' and not finish and qty >= 2000:
             qty = 1000
             row['held'] = True
         if qty:
+            if q is not None and self.live and cmd['purpose'] == 'ENTRY':
+                # The same displayed size cannot fill again on each subsequent trade.
+                q['ask_shares' if buying else 'bid_shares'] -= qty
             execution = dict(id=uuid4().hex, shares=qty, price=str(price), at=self.clock.isoformat())
             row['executions'].append(execution)
             book = position_key(cmd['symbol'], credit=cmd['order_cond'] in CREDIT_CONDITIONS)
@@ -355,7 +375,8 @@ class Workspace:
                 self._send('FILL', order=cmd['id'], execution_id=execution['id'], shares=qty, price=str(price))
                 if row['fault'] == 'duplicate':
                     self._send('FILL', order=cmd['id'], execution_id=execution['id'], shares=qty, price=str(price))
-                self._log('FILL', '模擬成交', order=cmd['id'], shares=qty, price=str(price))
+                self._log('FILL', '指定價建倉' if cmd.get('paper_fill') else '模擬成交',
+                          order=cmd['id'], shares=qty, price=str(price))
         if cmd['tif'] in ('IOC', 'FOK') and row['terminal'] is None:
             row['terminal'] = 'CANCELLED'
         self._save()
@@ -523,13 +544,22 @@ class Workspace:
         tp, sl = targets(estimate, side, self.state['config'], D(c['low']), D(c['high']), self.clock.date())
         return dict(tp=str(tp), sl=str(sl), low=c['low'], high=c['high'], average=str(estimate), shares=shares, scale_in=scale_in)
 
-    def open(self, body):
+    def open(self, body, *, paper_fill=False):
+        broker = getattr(self, 'broker_execution', False)
+        if paper_fill and (broker or body.get('price_type', 'LMT') != 'LMT' or body.get('tif', 'ROD') != 'ROD'):
+            raise ValueError('指定價建倉僅限本機模擬，請輸入指定成交價')
+        if not broker and not self.online:
+            raise ValueError('本機帳本尚未恢復，請先完成連線與帳務核對')
         spec = entry_options(body, self.contracts, self.quotes.get(body.get('symbol'), {}).get('last'),
                              day=self.clock.date())
-        if self.live:
+        if self.live and broker:
             quote = self.quotes.get(body['symbol'])
             if body['symbol'] not in self.desired_subscriptions or body['symbol'] not in self.fresh_symbols or not quote or not 0 <= (self.clock - datetime.fromisoformat(quote['at'])).total_seconds() <= 6:
                 raise ValueError('請先加入股票清單，並等待本次連線的有效成交行情')
+        elif self.live and body['symbol'] not in self.desired_subscriptions:
+            raise ValueError('請先將商品加入股票清單')
+        if paper_fill:
+            spec['paper_fill'] = True
         lots = body['lots']
         if type(lots) is not int or lots <= 0:
             raise ValueError('張數須為正整數')
@@ -665,8 +695,17 @@ class Workspace:
         self.reconcile()
 
     def action(self, path, body):
-        if path == '/api/open':
-            return dict(ticket=self.open(body))
+        if path in ('/api/open', '/api/paper-position'):
+            direct = path == '/api/paper-position'
+            if getattr(self, 'broker_execution', False):
+                if direct:
+                    raise ValueError('指定價建倉僅限本機模擬')
+                return dict(ticket=self.open(body))
+            ticket = self.open(body, paper_fill=True) if direct else self.open(body)
+            state = self.state
+            key = entries(state['units'][ticket])[-1]
+            order = state['orders'][key]
+            return dict(ticket=ticket, order_id=key, filled=order['filled'], terminal=order['terminal'])
         if path == '/api/preview':
             return self.preview(body['symbol'], body['price'], body['side'], credit=body.get('daytrade_type') == 'credit')
         if path == '/api/control':
@@ -803,6 +842,7 @@ class Workspace:
             if order['terminal'] and order['filled'] != order['terminal_filled']:
                 status = 'WAIT_FILL_DETAILS'
             orders.append(dict(id=key, **order, symbol=cmd.get('symbol'), side=cmd.get('side'),
+                               **({'paper_fill': True} if cmd.get('paper_fill') else {}),
                                price=cmd.get('price'), price_type=cmd.get('price_type', 'LMT'),
                                exit_trigger=cmd.get('exit_trigger'), tif=cmd.get('tif'), status=status))
         quotes = [dict(symbol=symbol, name=CATALOG.get(symbol, (symbol,))[0], **q,

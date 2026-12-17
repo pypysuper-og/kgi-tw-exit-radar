@@ -71,6 +71,7 @@ LABELS = {
     '/api/schedule': '儲存目前帳本的進出場時間',
     '/api/exit-reprice': '儲存目前帳本的出場重掛秒數',
     '/api/open': '檢查商品、價格、數量與額度',
+    '/api/paper-position': '以指定成交價建立本機模擬部位',
     '/api/reconcile': '核對原委託、成交與策略庫存',
     '/api/reconnect': '恢復連線並核對原委託',
     '/api/disconnect': '停止使用目前連線',
@@ -266,6 +267,14 @@ class ApplicationService:
 
     def _execute(self, op):
         path, payload = op['path'], deepcopy(op['payload'])
+        if path == '/api/paper-position':
+            if self.startup_mode != 'paper' or getattr(self.workspace, 'broker_execution', False):
+                raise ValueError('指定價建倉僅限本機模擬')
+            if payload.get('run_id') != self.workspace.run_id:
+                raise ValueError('模擬帳本已切換，請重新確認建倉資料')
+        if path == '/api/open' and self.startup_mode == 'paper' and 'run_id' in payload:
+            if payload['run_id'] != self.workspace.run_id:
+                raise ValueError('模擬帳本已切換，請重新確認委託')
         if path in ('/api/schedule', '/api/exit-reprice'):
             work = self.workspace
             if payload.get('run_id') != work.run_id:
@@ -509,7 +518,7 @@ class ApplicationService:
         outcome, result, failure = 'failed', None, None
         try:
             if self.broker.session.read_only and op['path'] in (
-                    '/api/open', '/api/cancel', '/api/order-control', '/api/manual-exit'):
+                    '/api/open', '/api/paper-position', '/api/cancel', '/api/order-control', '/api/manual-exit'):
                 self.broker.session._assert_writable()
             # SQLite and the reducer have one owner. No await may split a quantity reservation.
             broker_action = op['path'] in SDK_ROUTES or (

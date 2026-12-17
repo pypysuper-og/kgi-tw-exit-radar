@@ -1,6 +1,6 @@
 {
   "productName": "Intraday Exit Radar",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "identifier": "tw.superpy.exit-radar",
   "build": {"frontendDist": "ui"},
   "app": {"windows": [], "withGlobalTauri": true},

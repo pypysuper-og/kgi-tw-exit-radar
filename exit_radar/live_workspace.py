@@ -8,7 +8,9 @@ import json
 from .trading_time import TZ
 
 from .workspace import Workspace
-from .sdk_session import contract_for_day, BoundaryError
+from .sdk_session import (contract_for_day, BoundaryError, raw_quote_time, quote_flags,
+                          regular_match, match_volume, number)
+from .prices import align
 from .external_positions import classify_credit_fills, credit_entry_condition, credit_report_balances
 from .position_accounting import CREDIT_CONDITIONS, is_credit, position_key
 from .position_engine import short_sale_restriction, short_sale_wait
@@ -43,7 +45,86 @@ def historical_order(row, day):
 
 class LiveWorkspace(Workspace):
     def __init__(self, runtime, **kwargs):
+        self.paper_depth = {}
         super().__init__(runtime, live=True, **kwargs)
+        if not getattr(self, 'broker_execution', False):
+            self.paper_stale_seconds = self.state['config']['stale_seconds']
+
+    def _paper_book(self, symbol):
+        book = self.paper_depth.get(symbol)
+        if (book and book['generation'] == self.connection_generation
+                and 0 <= (self.clock - book['received']).total_seconds() <= self.paper_stale_seconds):
+            return book
+        return None
+
+    def _matching_depth(self, cmd):
+        if cmd['purpose'] == 'ENTRY' and not getattr(self, 'broker_execution', False):
+            return self._paper_book(cmd['symbol'])
+        return super()._matching_depth(cmd)
+
+    def accept_paper_quote(self, event):
+        """Local fills use the current connection's book. Only trades update the exit engine."""
+        if getattr(self, 'broker_execution', False) or not self.online or event['generation'] != self.connection_generation:
+            return False
+        raw = event['raw']
+        symbol = str(raw.get('symbol', ''))
+        contract = self.contracts.get(symbol)
+        if not contract or symbol not in self.subscriptions or raw.get('exchange') not in ('TWSE', 'OTC'):
+            return False
+        received = datetime.fromisoformat(event['received_at'])
+        source = raw_quote_time(raw, received)
+        flags = quote_flags(raw)
+        if (not source or source.date() != self.clock.date() or received.date() != self.clock.date()
+                or not flags or not regular_match(flags)
+                or (self.clock - received).total_seconds() > self.paper_stale_seconds):
+            return False
+        # Keep source ordering per stream, without subtracting two different machines' clocks.
+        kind = number(raw.get('data_type', -1))
+        low, high = Decimal(contract['low']), Decimal(contract['high'])
+
+        def checked_price(value):
+            price = Decimal(str(value))
+            if not price.is_finite() or not low <= price <= high or align(price, True, self.clock.date()) != price:
+                raise ValueError('本機撮合行情超出當日範圍或不符合跳動檔位')
+            return str(price)
+
+        if kind == 1:
+            previous = self.paper_depth.get(symbol)
+            if (previous and previous['generation'] == self.connection_generation
+                    and (source < previous['source'] or received < previous['received'])):
+                return False
+            book = dict(source=source, received=received, generation=self.connection_generation)
+            for side in ('bid', 'ask'):
+                prices, volumes = raw.get(side + '_prices'), raw.get(side + '_volumes')
+                size = number(volumes[0]) if volumes else 0
+                if size < 0 or (size and not prices):
+                    raise ValueError('本機撮合最佳檔數量或價格不完整')
+                book[side] = checked_price(prices[0]) if size else '0'
+                book[side + '_shares'] = size * 1000
+            if Decimal(book['ask']) and Decimal(book['bid']) > Decimal(book['ask']):
+                raise ValueError('本機撮合買賣價倒置')
+            self.clock = max(self.clock, received)
+            self.paper_depth[symbol] = book
+            for row in tuple(self.venue.values()):
+                cmd = row['command']
+                if not row['terminal'] and cmd['symbol'] == symbol and cmd['purpose'] == 'ENTRY':
+                    self._match(row)
+            if self._commands:
+                self._drain()
+            return False
+        if kind != 2 or not (volume := match_volume(raw)):
+            return False
+        previous = self.quotes.get(symbol, {}).get('exchange_at')
+        if previous and source < datetime.fromisoformat(previous):
+            return False
+        price = checked_price(raw['close'])
+        self.clock = max(self.clock, received)
+        book = self._paper_book(symbol) or {}
+        return self._apply_quote(
+            dict(symbol=symbol, at=received.isoformat(), price=price, market_order_allowed=bool(flags[1] & 16)),
+            exchange_at=source.isoformat(), trade_shares=volume * 1000,
+            bid=book.get('bid', '0'), ask=book.get('ask', '0'),
+            bid_shares=book.get('bid_shares', 0), ask_shares=book.get('ask_shares', 0))
 
     def _schedule_recovery(self, message, **kwargs):
         self.recovery.update(phase='waiting_connection', message=message)

@@ -527,6 +527,8 @@ class BrokerRuntime:
             self.work.desired_subscriptions.discard(symbol)
             self.work.subscriptions.discard(symbol)
             self.work.fresh_symbols.discard(symbol)
+            if self.service.startup_mode == 'paper':
+                self.work.paper_depth.pop(symbol, None)
             self.work.quotes.pop(symbol, None)
             self.quote_receipts.pop(symbol, None)
             self._update_reference()
@@ -976,6 +978,10 @@ class BrokerRuntime:
                            consecutive_rejections=receipt.get('consecutive_rejections', 0) + 1)
 
         try:
+            if self.service.startup_mode == 'paper' and not isinstance(work, BrokerWorkspace):
+                if work.accept_paper_quote(event):
+                    self.bad_quotes.discard(symbol)
+                return
             row = raw_trade(event, self.books, on_timestamp_rejection=note_timestamp_rejection)
             if row and symbol in work.contracts:
                 fields = {k: row[k] for k in ('bid', 'ask', 'bid_shares', 'ask_shares', 'trade_shares')}
