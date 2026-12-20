@@ -1173,8 +1173,9 @@ class BrokerRuntime:
             row = raw_trade(event, self.books, on_timestamp_rejection=note_timestamp_rejection)
             if row and symbol in work.contracts:
                 fields = {k: row[k] for k in ('bid', 'ask', 'bid_shares', 'ask_shares', 'trade_shares')}
-                if 'depth_at' in row:
-                    fields['depth_at'] = row['depth_at']
+                for key in ('depth_at', 'total_volume'):
+                    if key in row:
+                        fields[key] = row[key]
                 if work._apply_quote(row, **fields):
                     self.bad_quotes.discard(symbol)
                     receipt['consecutive_rejections'] = 0

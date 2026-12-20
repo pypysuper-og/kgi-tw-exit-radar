@@ -324,12 +324,7 @@ class SDKSession:
         """Order tied trades by cumulative volume, never by callback arrival."""
         symbol = raw['symbol']
         price = Decimal(str(raw['close']))
-        try:
-            total = number(raw.get('total_volume'))
-            if total < match_volume(raw):
-                total = None
-        except (ArithmeticError, BoundaryError, TypeError, ValueError):
-            total = None
+        total = cumulative_volume(raw, match_volume(raw))
         recent = self.last_regular_trades.get(symbol)
         if recent and recent[0] == generation:
             if at < recent[1]:
@@ -1406,6 +1401,15 @@ def match_volume(raw):
     return volume if volume > 0 and price.is_finite() and price > 0 else 0
 
 
+def cumulative_volume(raw, volume):
+    """An optional cumulative count in the same units as this trade."""
+    try:
+        total = number(raw.get('total_volume'))
+    except (ArithmeticError, BoundaryError, TypeError, ValueError):
+        return None
+    return total if total >= volume > 0 else None
+
+
 def raw_quote_time(raw, received):
     stamp = str(raw.get('datetime', ''))
     try:
@@ -1522,6 +1526,9 @@ def raw_trade(event, books, *, on_timestamp_rejection=None):
                bid=book.get('bid', '0'), ask=book.get('ask', '0'),
                bid_shares=book.get('bid_shares', 0), ask_shares=book.get('ask_shares', 0),
                trade_shares=volume * 1000, market_order_allowed=bool(flags[1] & 16))
+    total = cumulative_volume(raw, volume)
+    if total is not None:
+        row['total_volume'] = total
     if book:
         row['depth_at'] = book['at']
     return row

@@ -159,6 +159,18 @@ def revoke_unsubmitted_stop(unit):
         unit['state'] = 'TP_PENDING' if unit.get('exit') else 'EXIT_WATCH'
 
 
+def newer_exit_trade(unit, timestamp, total):
+    """Across reconnects a tied timestamp needs evidence of a later print."""
+    boundary = unit.get('trigger_after')
+    if not boundary:
+        return True
+    previous = stamp(boundary)
+    if timestamp != previous:
+        return timestamp > previous
+    prior = unit.get('trigger_after_volume')
+    return type(prior) is int and type(total) is int and 0 < prior < total
+
+
 def invalidate_exit_quotes(state):
     """A new feed cannot give an old conditional decision a second life."""
     quotes = state.get('quotes', {})
@@ -170,8 +182,13 @@ def invalidate_exit_quotes(state):
                        unit.get('take_profit_trigger')):
             if source:
                 at = source.get('trade_at') or source.get('at')
-                if at and (not unit.get('trigger_after') or stamp(at) > stamp(unit['trigger_after'])):
+                total = source.get('total_volume')
+                if at and newer_exit_trade(unit, stamp(at), total):
                     unit['trigger_after'] = at
+                    # Never carry a count forward to a different source time.
+                    unit.pop('trigger_after_volume', None)
+                    if type(total) is int and total > 0:
+                        unit['trigger_after_volume'] = total
         unit.pop('stop_basis', None)
         unit.pop('take_profit_trigger', None)
         if unit.get('intent') in ('STOP', 'EXTREME') and unit.get('exit_trigger'):
@@ -1108,6 +1125,9 @@ class _EventTransition:
 
         fields = ('last', 'bid', 'ask', 'trade_shares', 'bid_shares', 'ask_shares')
         quote = {name: incoming[name] for name in fields}
+        total = incoming.get('total_volume')
+        if type(total) is int and total > 0:
+            quote['total_volume'] = total
         if incoming.get('depth_at'):
             quote['depth_at'] = incoming['depth_at']
         reported_market_order = incoming.get('market_order_allowed', not self.live_prices)
@@ -1134,7 +1154,8 @@ class _EventTransition:
                 self._evaluate_thresholds(unit, quote, timestamp, product if eligible else None)
 
     def _evaluate_thresholds(self, unit, quote, timestamp, product):
-        if unit.get('trigger_after') and timestamp <= stamp(unit['trigger_after']):
+        total = quote.get('total_volume')
+        if not newer_exit_trade(unit, timestamp, total):
             return
         fills = unit.get('entry_fills')
         if fills and (self.live_prices or self.event.get('retained_trade')):
@@ -1148,6 +1169,7 @@ class _EventTransition:
         if last <= 0 or quote['trade_shares'] <= 0 or unit['sl'] is None:
             return
 
+        sequence = {'total_volume': total} if total is not None else {}
         is_long = unit['side'] == 'LONG'
         stop = Decimal(unit['sl'])
         ticks = guard_ticks(self.config)
@@ -1161,7 +1183,7 @@ class _EventTransition:
         if guard_crossed:
             unit['exit_trigger'] = {
                 'reason': 'LIMIT_GUARD', 'trade_at': quote['at'], 'price': str(last),
-                'guard': str(guard), 'ticks': ticks,
+                'guard': str(guard), 'ticks': ticks, **sequence,
             }
             self._request_exit(unit, 'STOP')
             return
@@ -1171,7 +1193,7 @@ class _EventTransition:
                 # Preserve the trigger's basis while an earlier order settles.
                 unit['stop_basis'] = self._sweep_basis(unit, quote)
             unit['exit_trigger'] = {
-                'reason': 'NET_STOP', 'trade_at': quote['at'], 'price': str(last), 'guard': unit['sl'],
+                'reason': 'NET_STOP', 'trade_at': quote['at'], 'price': str(last), 'guard': unit['sl'], **sequence,
             }
             self._request_exit(unit, 'STOP')
             return
@@ -1186,7 +1208,9 @@ class _EventTransition:
         target = Decimal(unit.get('manual_take_profit', unit['tp']))
         crossed = last >= target if is_long else last <= target
         if crossed and Decimal(unit['low']) <= last <= Decimal(unit['high']):
-            unit['take_profit_trigger'] = {'trade_at': quote['at'], 'price': str(last), 'target': str(target)}
+            unit['take_profit_trigger'] = {
+                'trade_at': quote['at'], 'price': str(last), 'target': str(target), **sequence,
+            }
             self._exit_step(unit)
 
     def _reconnect(self, delay, *, attempt=0):
