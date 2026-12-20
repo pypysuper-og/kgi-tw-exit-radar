@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>日內出場雷達 feat. SuperPy｜台股半自動交易與自動出場範例</title>
+  <meta name="description" content="日內出場雷達是串接 SuperPy API 的台股半自動交易社群範例。集中監控多筆持倉，依停利、停損與時間條件自動出場。免登入試玩程式出場，下載 Windows 開源工作台。">
+  <meta name="author" content="pypysuper-og">
+  <meta name="theme-color" content="#270107">
+  <meta name="robots" content="index,follow,max-image-preview:large,max-video-preview:-1,max-snippet:-1">
+  <link rel="canonical" href="https://pypysuper-og.github.io/kgi-tw-exit-radar/">
+  <link rel="icon" href="assets/symbol.svg" type="image/svg+xml">
+  <link rel="alternate" href="llms.txt" type="text/plain" title="日內出場雷達文字簡介">
+  <link rel="preload" href="assets/noto-tc.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/caishen.webp" as="image" fetchpriority="high">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:site_name" content="日內出場雷達 feat. SuperPy">
+  <meta property="og:title" content="日內出場雷達 feat. SuperPy｜台股半自動交易與自動出場範例">
+  <meta property="og:description" content="日內出場雷達是串接 SuperPy API 的台股半自動交易社群範例。集中監控多筆持倉，依停利、停損與時間條件自動出場。免登入試玩程式出場，下載 Windows 開源工作台。">
+  <meta property="og:url" content="https://pypysuper-og.github.io/kgi-tw-exit-radar/">
+  <meta property="og:image" content="https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/share.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="財神捧著金元寶，日內出場雷達 feat. SuperPy 台股半自動交易社群範例">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="日內出場雷達 feat. SuperPy｜台股半自動交易與自動出場範例">
+  <meta name="twitter:description" content="日內出場雷達是串接 SuperPy API 的台股半自動交易社群範例。集中監控多筆持倉，依停利、停損與時間條件自動出場。免登入試玩程式出場，下載 Windows 開源工作台。">
+  <meta name="twitter:image" content="https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/share.jpg">
+  <link rel="stylesheet" href="site.css">
+  <script defer src="site.js"></script>
+  <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebPage",
+      "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#webpage",
+      "name": "日內出場雷達 feat. SuperPy｜台股半自動交易與自動出場範例",
+      "description": "日內出場雷達是串接 SuperPy API 的台股半自動交易社群範例。集中監控多筆持倉，依停利、停損與時間條件自動出場。免登入試玩程式出場，下載 Windows 開源工作台。",
+      "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/",
+      "inLanguage": "zh-Hant-TW",
+      "image": "https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/share.jpg",
+      "mainEntity": {
+        "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#program"
+      },
+      "author": {
+        "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#creator"
+      },
+      "hasPart": [
+        {
+          "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#faq"
+        },
+        {
+          "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#tour"
+        }
+      ]
+    },
+    {
+      "@type": "Person",
+      "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#creator",
+      "name": "pypysuper-og",
+      "url": "https://github.com/pypysuper-og"
+    },
+    {
+      "@type": "SoftwareApplication",
+      "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#program",
+      "name": "日內出場雷達",
+      "alternateName": [
+        "Intraday Exit Radar",
+        "日內出場雷達 feat. SuperPy"
+      ],
+      "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/",
+      "description": "日內出場雷達是串接 SuperPy API 的台股半自動交易社群範例。集中監控多筆持倉，依停利、停損與時間條件自動出場。免登入試玩程式出場，下載 Windows 開源工作台。",
+      "author": {
+        "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#creator"
+      },
+      "applicationCategory": "FinanceApplication",
+      "operatingSystem": "Windows 11 x64",
+      "softwareVersion": "0.7.7",
+      "inLanguage": "zh-Hant-TW",
+      "downloadUrl": "https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.7/Exit-Radar-0.7.7.zip",
+      "releaseNotes": "https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/tag/v0.7.7",
+      "image": "https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/share.jpg",
+      "screenshot": "https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/positions.webp",
+      "license": "https://github.com/pypysuper-og/kgi-tw-exit-radar/blob/main/LICENSE",
+      "isAccessibleForFree": true,
+      "offers": {
+        "@type": "Offer",
+        "price": "0",
+        "priceCurrency": "TWD"
+      },
+      "featureList": [
+        "台股半自動交易",
+        "盤中部位監控",
+        "停利、停損、停板保護與尾盤程式出場",
+        "本機演練",
+        "真實部位模擬出場",
+        "SuperPy API 串接"
+      ]
+    },
+    {
+      "@type": "SoftwareSourceCode",
+      "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#source",
+      "name": "日內出場雷達",
+      "codeRepository": "https://github.com/pypysuper-og/kgi-tw-exit-radar",
+      "programmingLanguage": [
+        "Python",
+        "JavaScript",
+        "Rust"
+      ],
+      "codeSampleType": "full application",
+      "license": "https://github.com/pypysuper-og/kgi-tw-exit-radar/blob/main/LICENSE",
+      "targetProduct": {
+        "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#program"
+      }
+    },
+    {
+      "@type": "VideoObject",
+      "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#tour",
+      "name": "日內出場雷達 30 秒工作台展示",
+      "description": "以虛構商品與合成行情演示多空部位、停利、再次進場及停損的畫面。",
+      "inLanguage": "zh-Hant-TW",
+      "duration": "PT30S",
+      "contentUrl": "https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/exit-radar.mp4",
+      "thumbnailUrl": "https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/positions.webp",
+      "uploadDate": "2026-12-20",
+      "about": {
+        "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#program"
+      }
+    },
+    {
+      "@type": "FAQPage",
+      "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#faq",
+      "inLanguage": "zh-Hant-TW",
+      "mainEntity": [
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#what-is-exit-radar",
+          "name": "日內出場雷達是什麼？適合誰使用？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "日內出場雷達是 pypysuper-og 分享的台股半自動交易開源範例，適合想自己決定進場、用程式追蹤出場條件的使用者。每筆持倉都會顯示方向、張數、現價和損益試算。程式透過 SuperPy API 串接券商行情與交易服務。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#semi-automatic",
+          "name": "台股半自動交易和全自動交易有什麼不同？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "在這個範例裡，你決定交易哪個商品、何時進場和怎麼出場。工作台取得成交回報並核對部位後，才按設定監控。它不替你選股，也不會自行決定進場時機。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#exit-rules",
+          "name": "程式出場可以設定哪些條件？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "可以設定淨停利、淨停損、停板保護和尾盤出場時間。價格條件看有效的整股成交價。以多單為例，最新成交價達到淨停利目標，程式會依目標價掛限價單。自動出場必須保持工作台運行、行情可用並啟用監控。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#trigger-vs-fill",
+          "name": "觸發自動出場，代表已經成交了嗎？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "觸發表示行情或時間符合條件。委託送出後，可能仍在等待成交，或只有部分成交。請查看「在途委託」和成交回報，核對剩餘部位。觸發價、委託價與成交價可能不同。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#superpy",
+          "name": "一定要登入 SuperPy 才能試用嗎？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "網頁試玩、桌面版的 90 秒展示與使用合成行情的本機演練，都免登入。串接即時行情需要完成 SuperPy API 開通與登入。使用正式實單還要具備券商憑證和交易權限，選定帳號並完成核對。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#simulate-real",
+          "name": "能用自己的真實部位練習出場嗎？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "可以。啟動時選「真實部位・模擬出場」，登入後讀取所選帳號的部位與行情。觸發結果只記錄在本機，券商庫存保持原狀。要切換執行模式，請先確認委託狀態，再重新啟動工作台。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#other-device",
+          "name": "在手機下單進場，也能用電腦追蹤出場嗎？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "可以。工作台能依同一證券帳號從其他平台取得的成交回報建立監控。請先確認交易日、帳號、商品與部位已核對，再啟用自動出場。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#supported",
+          "name": "支援哪些台股商品？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "工作台一次使用一個證券帳號，支援一般盤整股股票及符合條件、具有有效價格範圍的新臺幣整張 ETF。現股和信用交易分開核對。零股、盤後交易及例外時段不在支援範圍內。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#market-clock",
+          "name": "電腦時間有誤差，程式會怎麼處理？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "連接即時行情時，工作台在背景比對多個公開時間來源，只修正程式內的時間，不調整 Windows 時鐘。若暫時無法校時，會沿用有效的上次結果，沒有有效結果時使用電腦時間。離線演練與紀錄回看沿用各自的資料時間。"
+          }
+        }
+      ]
+    }
+  ]
+}
+  </script>
+</head>
+<body id="home">
+  <a class="skip" href="#main">跳到主要內容</a>
+  <svg width="0" height="0" class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="ico-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="ico-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path stroke="none" fill="currentColor" d="M10 7.7a.4.4 0 0 0-.6.4v7.8a.4.4 0 0 0 .6.4l6-3.9a.48.48 0 0 0 0-.8Z"/></symbol>
+    <symbol id="ico-pause" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.4"/><path d="M10 9v6m4-6v6"/></symbol>
+    <symbol id="ico-arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="ico-external" viewBox="0 0 24 24"><path d="M6 18 18 6H7m11 0v11"/></symbol>
+    <symbol id="ico-restart" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.4 7M3 4v7h7"/></symbol>
+    <symbol id="ico-plus" viewBox="0 0 24 24"><path d="M4 12h16m-8-8v16"/></symbol>
+    <symbol id="ico-link" viewBox="0 0 24 24"><path d="m10 13 4-4M9 7l2-2a5.66 5.66 0 1 1 8 8l-2 2M7 9l-2 2a5.66 5.66 0 1 0 8 8l2-2"/></symbol>
+    <symbol id="ico-check" viewBox="0 0 24 24"><path d="m5 13 4 4L20 6"/></symbol>
+    <symbol id="ico-menu" viewBox="0 0 24 24"><path d="M3 7h18M3 17h18"/></symbol>
+    <symbol id="ico-close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="ico-code" viewBox="0 0 24 24"><path d="m7 6-5 6 5 6M17 6l5 6-5 6M14 3l-4 18"/></symbol>
+    <symbol id="ico-windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9.3v9.3H2zm10.7 0H22v9.3h-9.3zM2 12.7h9.3V22H2zm10.7 0H22V22h-9.3z"/></symbol>
+    <symbol id="ico-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+  </svg>
+  <header class="masthead">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#home" aria-label="日內出場雷達 feat. SuperPy 首頁"><img src="assets/symbol.svg" width="46" height="46" alt=""><span>日內出場雷達</span><em>feat. <b>SuperPy</b></em></a>
+      <nav aria-label="本頁導覽" id="navigation"><a href="#try">試玩出場</a><a href="#tour">工作台導覽</a><a href="#modes">使用模式</a><a href="#faq">常見問題</a><a class="narrow" href="#start">下載與安裝</a></nav>
+      <a class="repo" href="https://github.com/pypysuper-og/kgi-tw-exit-radar"><svg class="icon " aria-hidden="true"><use href="#ico-code"/></svg> GitHub <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a>
+      <button class="toggle" type="button" aria-label="開啟導覽" aria-expanded="false" aria-controls="navigation" hidden><svg class="icon " aria-hidden="true"><use href="#ico-menu"/></svg><svg class="icon " aria-hidden="true"><use href="#ico-close"/></svg></button>
+    </div>
+  </header>
+  <main id="main">
+    <section class="hero">
+      <div class="wrap hero-inner">
+        <div class="hero-art"><img width="1774" height="887" src="assets/caishen.webp" fetchpriority="high" alt="財神捧著金元寶，身旁環繞 K 線與金幣"></div>
+        <div class="hero-copy">
+          <h1>進場你決定，<br><span>出場照規則。</span></h1>
+          <p><strong>日內出場雷達</strong>是台股半自動交易範例。<br>串接 SuperPy，同時追蹤多筆持倉，<br>依停利、停損或尾盤時間自動出場。</p>
+          <div class="buttons"><a class="btn gold" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.7/Exit-Radar-0.7.7.zip" data-download><svg class="icon " aria-hidden="true"><use href="#ico-download"/></svg>下載範例程式</a><a class="btn outline" href="#try"><svg class="icon " aria-hidden="true"><use href="#ico-play"/></svg>線上試玩</a></div>
+          <p class="meta"><svg class="icon " aria-hidden="true"><use href="#ico-windows"/></svg>Windows 11 x64 <i></i> MIT 開源 <i></i> 社群範例程式</p>
+        </div>
+      </div>
+      <a href="#try" class="scroll" aria-label="往下看自動出場示範"><svg class="icon " aria-hidden="true"><use href="#ico-down"/></svg></a>
+    </section>
+
+    <section class="practice light" id="try" aria-labelledby="try-title">
+      <div class="wrap">
+        <div class="intro">
+          <h2 id="try-title">拉動股價，<span>試試自動出場。</span></h2>
+          <p>一張多單，買在 80 元。拉高看停利，拉低看停損。<br class="mobile-break">免登入，試玩全程不會送單。</p>
+        </div>
+        <div class="sim" data-stage="watch">
+          <div class="landscape">
+            <div class="scene-label"><span>虛構商品</span><button id="reset" type="button" hidden><svg class="icon " aria-hidden="true"><use href="#ico-restart"/></svg>重新試玩</button></div>
+            <div class="purse">
+              <img src="assets/purse.webp" width="520" height="520" alt="" loading="lazy">
+              <div><strong>DEMO-01</strong><span>模擬甲・多單 1 張</span><b id="quote">80.00</b><span class="change" id="return">持平 0.00%</span></div>
+            </div>
+            <div class="closed" hidden><svg class="icon " aria-hidden="true"><use href="#ico-check"/></svg><strong>模擬出場完成</strong><span id="closed-price"></span></div>
+            <span class="scene-foot">合成行情・價格與損益未計交易成本</span>
+          </div>
+          <div class="simulation">
+            <div class="trigger-line"><span>停損價 <b>78.40</b></span><span>停利價 <b>81.60</b></span></div>
+            <div class="play-controls" hidden>
+              <div class="range">
+                <span class="range-track"></span>
+                <input type="range" min="776" max="824" value="800" id="price" aria-label="調整示意成交價" aria-valuetext="80.00 元">
+              </div>
+              <div class="range-label"><span>77.60</span><span>成本 80.00</span><span>82.40</span></div>
+              <div class="state" role="status" aria-live="polite" aria-atomic="true"><h3 id="state-title">正在監控這筆多單</h3><p id="explain">拖曳上方滑桿，或選一個情境，觀察何時觸發出場。</p></div>
+              <div id="scenarios"><button type="button" data-quote="784">看停損</button><button type="button" data-quote="816">看停利</button></div>
+              <button type="button" class="next btn" hidden><span>模擬送出委託</span><svg class="icon " aria-hidden="true"><use href="#ico-arrow"/></svg></button>
+            </div>
+            <noscript><p>例如有效成交價到達 81.60 元，就會觸發示意停利。委託送出後，仍需等成交回報，才能確認已經出場。啟用 JavaScript 可以拖動股價試玩，也可以直接觀看下方示範影片。</p></noscript>
+          </div>
+        </div>
+        <ol class="steps" aria-label="出場流程"><li aria-current="step">監控部位</li><li>條件觸發</li><li>送出委託</li><li>成交回報</li></ol>
+        <p class="caption">此處分步示範程式出場。實單模式啟用自動監控後，條件符合時程式會依設定送單。觸發不代表成交。</p>
+      </div>
+    </section>
+
+    <section class="tour" id="tour" aria-labelledby="tour-title">
+      <div class="wrap">
+        <div class="tour-heading"><h2 id="tour-title">多筆持倉，<span>一眼掌握。</span></h2><p>30 秒看懂財神主題的進場與出場。<br>畫面採用虛構商品與合成行情。</p></div>
+        <div class="cinema">
+          <div class="movie">
+            <video id="video" controls preload="none" playsinline width="1440" height="900" aria-label="日內出場雷達工作台 30 秒無聲展示，附畫面解說與下方文字稿" poster="assets/positions.webp">
+              <source src="assets/exit-radar.mp4" type="video/mp4">
+              <track src="assets/chapters.vtt" kind="chapters" srclang="zh-Hant" label="示範段落">
+              <a href="assets/exit-radar.mp4">播放 MP4 示範影片</a>
+            </video>
+            <button class="movie-play" type="button" aria-label="播放 30 秒示範影片" hidden><svg class="icon " aria-hidden="true"><use href="#ico-play"/></svg>播放 30 秒示範</button>
+          </div>
+          <div class="chapters" aria-label="選擇示範段落">
+            <button type="button" data-time="0"><time>00:00</time><strong>成交後，開始監控</strong><span>看方向、張數、現價和試算損益。多單、空單各自追蹤。</span></button>
+            <button type="button" data-time="13"><time>00:13</time><strong>停利出場，留下紀錄</strong><span>收到成交回報後結束監控，結果留在出場摘要。</span></button>
+            <button type="button" data-time="22"><time>00:22</time><strong>同一檔，重新算一輪</strong><span>再次進場從新成本開始。另一筆停損也能在摘要查到。</span></button>
+          </div>
+        </div>
+        <div class="film-notes">
+          <details><summary>閱讀影片文字稿 <svg class="icon " aria-hidden="true"><use href="#ico-down"/></svg></summary><p>第 0 至 12 秒，模擬甲已成交，模擬乙與模擬丙陸續加入監控。每筆部位都會顯示多空方向、現價與損益試算。第 13 至 21 秒，模擬甲收到模擬停利成交回報，從畫面淡出，模擬丁加入。第 22 至 30 秒，模擬甲重新買進一張。模擬乙停損出場，兩筆結果都留在出場摘要。</p><p class="view-shots"><a href="assets/open.webp">看進場畫面 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a><a href="assets/close.webp">看停利畫面 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a></p></details>
+          <a href="assets/positions.webp">看工作台大圖 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a>
+        </div>
+      </div>
+    </section>
+    <section class="handoff" id="phone" aria-labelledby="phone-title">
+      <div class="wrap">
+        <div class="handoff-art"><img src="assets/phone.webp" alt="手機成交後由電腦追蹤部位的概念示意" loading="lazy" width="1774" height="887"></div>
+        <div class="handoff-copy">
+          <h2 id="phone-title">手機進場，<br><span>電腦接手盯盤。</span></h2>
+          <p>想沿用熟悉的下單方式？在手機買進後，電腦上的工作台可透過 SuperPy 取得同一帳號的成交回報。核對部位、啟用監控，程式就能按設定追蹤出場。</p>
+          <p>第一次試用，可以先讀取真實部位、模擬出場，看看哪些條件會觸發，實際持股不受影響。</p>
+          <a href="#modes">比較三種使用模式 <svg class="icon " aria-hidden="true"><use href="#ico-down"/></svg></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="modes light" id="modes" aria-labelledby="modes-title">
+      <div class="wrap">
+        <div class="mode-intro">
+          <h2 id="modes-title">想先練習，<span>還是接上實際部位？</span></h2>
+          <p>啟動日內出場雷達時，先選擇這次要用的資料和委託方式。想看真實部位，也能先不送單。</p>
+        </div>
+        <table>
+          <caption class="sr">台股半自動交易工作台的三種執行模式</caption>
+          <thead><tr><th scope="col">執行模式</th><th scope="col">行情與部位</th><th scope="col">條件觸發後</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">本機演練</th><td data-label="行情與部位">用合成行情或回放練習，模擬下單或指定價建倉。也能另行登入接即時行情。</td><td data-label="條件觸發後">只在電腦內模擬，不送券商。</td></tr>
+            <tr><th scope="row">真實部位・模擬出場</th><td data-label="行情與部位">透過 SuperPy 登入，讀取所選帳號的實際部位與行情。</td><td data-label="條件觸發後">只記錄模擬結果，保留實際庫存。</td></tr>
+            <tr><th scope="row">實單模式</th><td data-label="行情與部位">完成權限與憑證設定，登入後核對帳號、成交和庫存，再啟用監控。</td><td data-label="條件觸發後"><strong>正式環境會送出真實委託。</strong>成交與剩餘部位以券商回報為準。</td></tr>
+          </tbody>
+        </table>
+        <p class="caption">模擬結果僅供了解操作流程。實際委託可能部分成交或未成交，請持續確認連線、在途委託與剩餘部位。</p>
+      </div>
+    </section>
+
+    <section id="faq" class="faq light" aria-labelledby="faq-title">
+      <div class="wrap faq-layout">
+        <div><h2 id="faq-title">常見問題</h2><a class="text-link" href="https://github.com/pypysuper-og/kgi-tw-exit-radar#readme">閱讀完整使用說明 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a></div>
+        <div class="answers">
+      <details id="what-is-exit-radar">
+        <summary>日內出場雷達是什麼？適合誰使用？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>日內出場雷達是 pypysuper-og 分享的台股半自動交易開源範例，適合想自己決定進場、用程式追蹤出場條件的使用者。每筆持倉都會顯示方向、張數、現價和損益試算。程式透過 SuperPy API 串接券商行情與交易服務。 <a class="permalink" href="#what-is-exit-radar" aria-label="直接連到這則回答，日內出場雷達是什麼？適合誰使用？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+      <details id="semi-automatic">
+        <summary>台股半自動交易和全自動交易有什麼不同？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>在這個範例裡，你決定交易哪個商品、何時進場和怎麼出場。工作台取得成交回報並核對部位後，才按設定監控。它不替你選股，也不會自行決定進場時機。 <a class="permalink" href="#semi-automatic" aria-label="直接連到這則回答，台股半自動交易和全自動交易有什麼不同？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+      <details id="exit-rules">
+        <summary>程式出場可以設定哪些條件？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>可以設定淨停利、淨停損、停板保護和尾盤出場時間。價格條件看有效的整股成交價。以多單為例，最新成交價達到淨停利目標，程式會依目標價掛限價單。自動出場必須保持工作台運行、行情可用並啟用監控。 <a class="permalink" href="#exit-rules" aria-label="直接連到這則回答，程式出場可以設定哪些條件？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+      <details id="trigger-vs-fill">
+        <summary>觸發自動出場，代表已經成交了嗎？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>觸發表示行情或時間符合條件。委託送出後，可能仍在等待成交，或只有部分成交。請查看「在途委託」和成交回報，核對剩餘部位。觸發價、委託價與成交價可能不同。 <a class="permalink" href="#trigger-vs-fill" aria-label="直接連到這則回答，觸發自動出場，代表已經成交了嗎？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+      <details id="superpy">
+        <summary>一定要登入 SuperPy 才能試用嗎？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>網頁試玩、桌面版的 90 秒展示與使用合成行情的本機演練，都免登入。串接即時行情需要完成 SuperPy API 開通與登入。使用正式實單還要具備券商憑證和交易權限，選定帳號並完成核對。 <a class="permalink" href="#superpy" aria-label="直接連到這則回答，一定要登入 SuperPy 才能試用嗎？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+      <details id="simulate-real">
+        <summary>能用自己的真實部位練習出場嗎？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>可以。啟動時選「真實部位・模擬出場」，登入後讀取所選帳號的部位與行情。觸發結果只記錄在本機，券商庫存保持原狀。要切換執行模式，請先確認委託狀態，再重新啟動工作台。 <a class="permalink" href="#simulate-real" aria-label="直接連到這則回答，能用自己的真實部位練習出場嗎？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+      <details id="other-device">
+        <summary>在手機下單進場，也能用電腦追蹤出場嗎？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>可以。工作台能依同一證券帳號從其他平台取得的成交回報建立監控。請先確認交易日、帳號、商品與部位已核對，再啟用自動出場。 <a class="permalink" href="#other-device" aria-label="直接連到這則回答，在手機下單進場，也能用電腦追蹤出場嗎？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+      <details id="supported">
+        <summary>支援哪些台股商品？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>工作台一次使用一個證券帳號，支援一般盤整股股票及符合條件、具有有效價格範圍的新臺幣整張 ETF。現股和信用交易分開核對。零股、盤後交易及例外時段不在支援範圍內。 <a class="permalink" href="#supported" aria-label="直接連到這則回答，支援哪些台股商品？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+      <details id="market-clock">
+        <summary>電腦時間有誤差，程式會怎麼處理？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+        <p>連接即時行情時，工作台在背景比對多個公開時間來源，只修正程式內的時間，不調整 Windows 時鐘。若暫時無法校時，會沿用有效的上次結果，沒有有效結果時使用電腦時間。離線演練與紀錄回看沿用各自的資料時間。 <a class="permalink" href="#market-clock" aria-label="直接連到這則回答，電腦時間有誤差，程式會怎麼處理？"><svg class="icon " aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+      </details>
+        </div>
+      </div>
+    </section>
+
+    <section id="start" class="start" aria-labelledby="start-title">
+      <div class="wrap getting-started">
+        <div>
+          <h2 id="start-title">先看一輪，<span>再親手試一筆。</span></h2>
+          <p>下載「日內出場雷達」，先用合成行情練習。</p>
+          <div class="buttons"><a class="btn gold" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.7/Exit-Radar-0.7.7.zip" data-download><svg class="icon " aria-hidden="true"><use href="#ico-download"/></svg>下載範例程式</a><a class="release" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/tag/v0.7.7">版本說明 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a></div>
+          <p class="meta"><svg class="icon " aria-hidden="true"><use href="#ico-windows"/></svg>Windows 11 x64 <i></i> v0.7.7 <i></i> ZIP</p>
+        </div>
+        <ol>
+          <li><strong>完整解壓縮 ZIP</strong><span>將整個資料夾解壓到可寫入的本機位置。</span></li>
+          <li><strong>雙擊 start.cmd</strong><span>首次啟動需連網，等程式自動準備執行環境。</span></li>
+          <li><strong>選擇放映展示或本機演練</strong><span>開啟「Q 版財神爺」，免登入看 90 秒展示。</span></li>
+        </ol>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap">
+      <div class="signoff"><a class="brand" href="#home" aria-label="日內出場雷達 feat. SuperPy 首頁"><img src="assets/symbol.svg" width="46" height="46" alt=""><span>日內出場雷達</span><em>feat. <b>SuperPy</b></em></a><div><a href="https://github.com/pypysuper-og/kgi-tw-exit-radar">GitHub 原始碼</a><a href="https://github.com/pypysuper-og/kgi-tw-exit-radar/issues">回報問題</a><a href="https://github.com/pypysuper-og/kgi-tw-exit-radar/blob/main/LICENSE">MIT 授權</a></div></div>
+      <p>由 <a href="https://github.com/pypysuper-og">pypysuper-og</a> 開發與維護的社群開源範例，透過 SuperPy API 串接行情與交易服務。網站僅供軟體操作示範，不提供投資建議。</p>
+    </div>
+  </footer>
+</body>
+</html>

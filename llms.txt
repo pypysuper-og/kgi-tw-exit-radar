@@ -1,0 +1,32 @@
+# 日內出場雷達 feat. SuperPy
+
+> 日內出場雷達是串接 SuperPy API 的台股半自動交易社群範例。集中監控多筆持倉，依停利、停損與時間條件自動出場。免登入試玩程式出場，下載 Windows 開源工作台。
+
+日內出場雷達由 pypysuper-og 維護，採用 MIT 開源授權。使用者決定進場，程式在完成部位核對並啟用監控後依設定追蹤出場。實單模式在正式環境會送出真實委託，觸發不等於成交。
+
+## 體驗與操作
+
+- [日內出場雷達產品介紹](https://pypysuper-og.github.io/kgi-tw-exit-radar/) 繁體中文工作台導覽。
+- [試玩自動出場](https://pypysuper-og.github.io/kgi-tw-exit-radar/#try) 虛構商品 DEMO-01 的一張多單，成本 80 元，示意停利價 81.60 元、停損價 78.40 元。可分步了解條件觸發、送出委託和成交回報。網頁不連接券商。
+- [30 秒工作台導覽與文字稿](https://pypysuper-og.github.io/kgi-tw-exit-radar/#tour) 使用虛構商品與合成行情示範進場、停利、重新進場及停損。
+- [示範影片](https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/exit-radar.mp4) 財神主題，無聲 MP4。
+- [模式比較](https://pypysuper-og.github.io/kgi-tw-exit-radar/#modes) 本機演練可用合成行情，真實部位模擬出場只記錄本機訊號，實單模式須具備交易權限並完成核對。
+- [Windows 11 x64 下載與啟動](https://pypysuper-og.github.io/kgi-tw-exit-radar/#start) 完整解壓縮後雙擊 start.cmd，首次啟動需連網。可以免登入看 90 秒放映展示。
+
+## 常見問題
+
+- [日內出場雷達是什麼？適合誰使用？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#what-is-exit-radar)
+- [台股半自動交易和全自動交易有什麼不同？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#semi-automatic)
+- [程式出場可以設定哪些條件？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#exit-rules)
+- [觸發自動出場，代表已經成交了嗎？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#trigger-vs-fill)
+- [一定要登入 SuperPy 才能試用嗎？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#superpy)
+- [能用自己的真實部位練習出場嗎？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#simulate-real)
+- [在手機下單進場，也能用電腦追蹤出場嗎？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#other-device)
+- [支援哪些台股商品？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#supported)
+- [電腦時間有誤差，程式會怎麼處理？](https://pypysuper-og.github.io/kgi-tw-exit-radar/#market-clock)
+
+## 程式與文件
+
+- [日內出場雷達原始碼和使用說明](https://github.com/pypysuper-og/kgi-tw-exit-radar#readme)
+- [Windows 執行包與版本說明](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/latest)
+- [MIT 授權](https://github.com/pypysuper-og/kgi-tw-exit-radar/blob/main/LICENSE)
