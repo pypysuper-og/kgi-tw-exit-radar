@@ -93,7 +93,7 @@ uv run --locked --python 3.13.5 python -B -X utf8 run.py --open
 
 帳本與操作紀錄保存在本機，公開版本不附帳號、憑證或交易資料。模擬出場紀錄依帳號分開保存，沿用既有 SQLite 帳本格式。
 
-已使用合成資料驗證展示、出場規則、舊帳本接續、Tauri 桌面及瀏覽器入口。正式券商登入、即時對帳與實單，以及 Smart App Control 啟用下的完整流程，仍需另行驗證。
+已使用合成資料驗證展示、出場規則、舊帳本接續、Tauri 桌面及瀏覽器入口。正式券商登入、即時對帳與實單流程仍需另行驗證。
 
 歡迎透過 [Issues](https://github.com/pypysuper-og/kgi-tw-exit-radar/issues) 提供使用情境、版本與重現步驟。附上畫面或錯誤紀錄前，請移除帳號、憑證與個人交易資料。
 
