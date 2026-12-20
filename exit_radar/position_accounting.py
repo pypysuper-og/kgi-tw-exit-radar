@@ -76,6 +76,12 @@ def allocate_entry(unit, key, execution_id, shares, price, *, origin, at):
     if key not in unit['entries']:
         unit['entries'].append(key)
     unit['entry'] = unit.get('entry') or key
+    if unit.get('control_hold_id') and unit.get('last_intervention', {}).get('stopped'):
+        # A settled stop protects the original residual. One averaged ticket
+        # cannot automatically sell only the new lots. Flag the combined risk.
+        unit.setdefault('manual_scope_change', dict(
+            at=at, opened_before=unit['opened'], residual_before=unit['opened'] - unit['closed'],
+            control_id=unit['control_hold_id']))
     unit['opened'] += shares
     value = D(str(price)) * shares
     unit['notional'] = str(D(unit['notional']) + value)

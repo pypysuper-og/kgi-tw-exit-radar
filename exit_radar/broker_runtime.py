@@ -15,7 +15,8 @@ from .market_clock import MarketClock
 from .sdk_session import (SDKSession, raw_trade, raw_exit_market, raw_quote_time, quote_flags,
                           regular_match, match_volume, BoundaryError, ControlNotSent,
                           MarketExitDeferred, ShortSaleDeferred, TimedExitDeferred, contract_for_day)
-from .position_engine import action_blocked, normalize_schedule, short_sale_restriction, short_sale_wait
+from .position_engine import (action_blocked, entry_cutoff, exit_reprice_seconds,
+                              normalize_schedule, scheduled_cancel_reason, short_sale_restriction, short_sale_wait)
 from .external_positions import credit_entry_condition
 from .position_accounting import CREDIT_CONDITIONS, is_credit, position_key
 from .live_workspace import LiveWorkspace, BrokerWorkspace, SimulatedExitWorkspace
@@ -224,17 +225,40 @@ class BrokerRuntime:
         return self.service.workspace
 
     def _start_market_clock(self):
-        if (self.stopping or self.service.startup_mode not in WORKSPACES
-                or self.session.sdk_factory is not None or self.clock_task is not None):
+        session = self.session
+        generation = session.generation
+
+        def connected():
+            return (not self.stopping and session.generation == generation
+                    and session.status in ('connected', 'quote_only'))
+
+        if (not connected() or self.service.startup_mode not in WORKSPACES
+                or session.sdk_factory is not None or self.clock_task is not None):
             return
-        self.session.market_clock = MarketClock()
-        self.clock_task = asyncio.create_task(self.session.market_clock.run())
+        # Keep a still-valid fix across a temporary interruption, not across logout.
+        clock = session.market_clock = session.market_clock or MarketClock()
+        clock.first_check.clear()
+        self.clock_task = asyncio.create_task(clock.run(connected))
+
+    async def _activate_market_clock(self):
+        if self.clock_task is not None and (self.clock_task.done() or self.clock_task.cancelling()):
+            await asyncio.gather(self.clock_task, return_exceptions=True)
+            self.clock_task = None
+        self._start_market_clock()
+        if self.clock_task is not None:
+            # The feed is available even when every public time source times out.
+            try:
+                async with asyncio.timeout(2.2):
+                    await self.session.market_clock.first_check.wait()
+            except TimeoutError:
+                pass
 
     async def _stop_market_clock(self):
         if self.clock_task is not None:
             self.clock_task.cancel()
             await asyncio.gather(self.clock_task, return_exceptions=True)
-            self.clock_task = self.session.market_clock = None
+            self.clock_task = None
+        self.session.market_clock = None
 
     def restore_book(self):
         if not self.pointer.exists():
@@ -513,21 +537,7 @@ class BrokerRuntime:
                 raise ValueError('真實部位・模擬出場請登入正式證券帳號')
             if isinstance(self.work, BrokerWorkspace) and self.has_custody() and session.intent:
                 raise ValueError('已有實單帳本正在恢復，請保留目前連線')
-            self._start_market_clock()
-            try:
-                result = await session.call('login', payload, limit=90)
-                # The first probe runs concurrently with login. A missing time
-                # service must never prevent a successful broker login.
-                if self.clock_task is not None:
-                    try:
-                        async with asyncio.timeout(2.2):
-                            await session.market_clock.first_check.wait()
-                    except TimeoutError:
-                        pass
-            except BaseException:
-                if session.status in ('logged_out', 'login_failed') or not session.intent:
-                    await self._stop_market_clock()
-                raise
+            result = await session.call('login', payload, limit=90)
             if not session.accounts and self.service.startup_mode == 'paper':
                 try:
                     await self.handle('/api/quote-login', {})
@@ -538,6 +548,7 @@ class BrokerRuntime:
             if self.service.startup_mode != 'paper':
                 raise ValueError('無證券帳號不能下實單；請結束後選擇模擬模式')
             self.contracts = await session.call('quote_login')
+            await self._activate_market_clock()
             await self._switch_live('paper')
             return dict(ok=True)
         if path == '/api/select-account':
@@ -551,6 +562,7 @@ class BrokerRuntime:
             self.recovery_due = None
             if session.status != 'connected':
                 self.contracts = await session.call('select', key)
+            await self._activate_market_clock()
             self.service._set_stage('帳號已確認，正在開啟此帳號的帳本並接續監控')
             self._reset_monitoring()
             ready = await self._attach_monitoring()
@@ -637,6 +649,8 @@ class BrokerRuntime:
 
     def _disconnect(self, message, *, retry=True):
         session = self.session
+        if self.clock_task is not None:
+            self.clock_task.cancel()
         if retry and session.intent:
             self.monitor_failure_since = self.monitor_failure_since or time.monotonic()
         if session.status != 'unresponsive':
@@ -846,17 +860,38 @@ class BrokerRuntime:
         work, session = self.work, self.session
         if not isinstance(work, BrokerWorkspace) or not self.working_view:
             return
-        needed = {source for u in work.state['units'].values()
-                  if u['intent'] in ('STOP', 'FORCE', 'EXTREME', 'CLOSING')
-                  or u['intent'] == 'MANUAL' and not u.get('control_hold_id') or u.get('external_closed', 0)
-                  for source in u.get('source_orders', [u['source_order']] if u.get('source_order') else [])}
+        needed = {}
+        for unit in work.state['units'].values():
+            intent = unit['intent']
+            protective = (intent in ('STOP', 'EXTREME') or unit.get('external_closed', 0)
+                          or intent == 'MANUAL' and not unit.get('control_hold_id'))
+            if not protective and intent not in ('FORCE', 'CLOSING'):
+                continue
+            timing = None if protective else dict(
+                reason='FORCE' if intent == 'FORCE' else 'CLOSING_HANDOFF',
+                force=work.state['config']['force'])
+            for source in unit.get('source_orders', [unit['source_order']] if unit.get('source_order') else []):
+                # A separate protective cause remains valid without a schedule.
+                if source not in needed or protective:
+                    needed[source] = timing
         for row in self.working_view['orders']:
             if self.service.stop_requested.is_set():
                 return
             if row['broker_id'] not in needed or not row['can_cancel']:
                 continue
-            control_id = 'auto-entry-cancel-' + self.working_view['day'] + '-' + row['broker_id']
+            timing = needed[row['broker_id']]
+            if timing and (row['day'] != work.state['day'].replace('-', '')
+                           or not session._cancel_in_window(session.market_now(), row['day'], timing)):
+                continue
+            base_id = 'auto-entry-cancel-' + self.working_view['day'] + '-' + row['broker_id']
             controls = work.state.get('order_controls', {})
+            # Only a proven pre-dispatch time deferral permits another evaluation.
+            control_id = base_id
+            revision = 0
+            while (control_id in controls and controls[control_id]['status'] == 'not_sent'
+                   and controls[control_id].get('time_deferred')):
+                revision += 1
+                control_id = f'{base_id}-{revision}'
             if control_id in controls or any(
                     c.get('day') == row['day'] and c.get('broker_id') == row['broker_id']
                     and c.get('action') == 'cancel' and c['status'] in OPEN_CONTROLS for c in controls.values()):
@@ -864,6 +899,8 @@ class BrokerRuntime:
             generation = session.generation
             payload = dict(action='cancel', broker_id=row['broker_id'], revision=row['revision'],
                            account_key=self.working_view['account_key'], generation=self.working_view['generation'])
+            if timing:
+                payload['timing'] = timing
             try:
                 observed = await session.call('inspect_control', payload)
             except ControlNotSent:
@@ -878,6 +915,9 @@ class BrokerRuntime:
             try:
                 await session.call('control_order', payload)
                 work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='submitted', message='外部原進場單撤單已送出，等待確認')
+            except TimedExitDeferred as error:
+                work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='not_sent',
+                           time_deferred=True, message=str(error))
             except ControlNotSent:
                 work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='not_sent', message='原單已變更，未送出撤單')
             except Exception:
@@ -914,8 +954,9 @@ class BrokerRuntime:
             if row['terminal']:
                 return
             cmd = row['command']
-            reason = state['orders'][key].get('cancel_reason')
+            order = state['orders'][key]
             unit = state['units'][cmd['unit']]
+            reason = scheduled_cancel_reason(order, unit)
             if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF') and short_sale_wait(
                     state, unit, work.clock):
                 work.mark_dispatch('cancel', key, 'retired')
@@ -927,14 +968,24 @@ class BrokerRuntime:
             self.service._set_stage('正在提交撤單；等待券商終態確認')
             work.mark_dispatch('cancel', key, 'started')
             args = (row['broker_id'], connection)
-            if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF'):
-                args += (dict(symbol=cmd['symbol'], side='B' if cmd['side'] == 'LONG' else 'S',
-                              day=state['day'].replace('-', '')),)
-            if reason in ('TIMED_REPRICE', 'CLOSING_HANDOFF'):
-                restriction = short_sale_restriction(state, unit, work.clock)
-                args += (dict(side=cmd['side'], max_age=state['config']['stale_seconds'],
-                              low=unit['low'], high=unit['high'], compare_price=reason == 'TIMED_REPRICE',
-                              short_sale_reference=restriction['reference'] if restriction else None),)
+            if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF', 'ENTRY_CUTOFF', 'FORCE'):
+                config = state['config']
+                timing = dict(reason=reason, force=config['force'], cutoff=entry_cutoff(config).isoformat())
+                if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE'):
+                    # Include a late partial fill learned after planning in the idle interval.
+                    progress = [order.get(k) for k in ('reprice_progress_at', 'last_fill_at', 'ack_at', 'timed_reprice_at')]
+                    timing.update(progress_at=max(filter(None, progress), default=order['since'],
+                                                  key=datetime.fromisoformat),
+                                  interval=exit_reprice_seconds(config))
+                if reason == 'TIMED_REPRICE':
+                    restriction = short_sale_restriction(state, unit, work.clock)
+                    timing.update(side=cmd['side'], max_age=config['stale_seconds'], low=unit['low'], high=unit['high'],
+                                  short_sale_reference=restriction['reference'] if restriction else None)
+                expected = dict(symbol=cmd['symbol'], side='B' if cmd['side'] == 'LONG' else 'S',
+                                day=state['day'].replace('-', ''))
+                if reason in ('TIMED_REPRICE', 'NO_FILL_REPRICE'):
+                    expected.update(filled=order['filled'], quantity=order['qty'])
+                args += (expected, timing)
             try:
                 result = await session.call('cancel', *args)
             except ControlNotSent:
@@ -950,7 +1001,8 @@ class BrokerRuntime:
                     work.clock = max(work.clock, self.session.market_now())
                     work.mark_dispatch('cancel', key, 'retired')
                     row['cancel_sent'] = False
-                    work._send('TIMED_CANCEL_RETAINED', order=key, same_price=result['same_price'])
+                    work._send('EXIT_CANCEL_RETAINED' if reason == 'NO_FILL_REPRICE' else 'TIMED_CANCEL_RETAINED',
+                               order=key, same_price=result['same_price'])
                     work._drain()
                 elif result.get('recheck'):
                     work.mark_dispatch('cancel', key, 'queued')
@@ -971,7 +1023,9 @@ class BrokerRuntime:
                         self._owned_inventory(state, credit=credit).get(symbol, 0)}
             owned_orders = {v['broker_id'] for v in work.venue.values()
                             if v['command']['symbol'] == symbol and not v.get('external') and v['broker_id']}
-            args = (row['command'], work.baseline or {}, expected, connection, owned_orders)
+            command = dict(row['command'], trade_day=state['day'],
+                           schedule={k: state['config'][k] for k in ('cool', 'force')})
+            args = (command, work.baseline or {}, expected, connection, owned_orders)
             if credit:
                 args += ({key: record for key, record in state.get('external_imports', {}).items()
                           if record['fill']['symbol'] == symbol},)
@@ -1096,7 +1150,7 @@ class BrokerRuntime:
                 session, work = self.session, self.work
                 if session.status != 'unresponsive':
                     self.service.progress_at = time.monotonic()
-                if session.market_clock is not None:
+                if session.market_clock is not None and session.status in ('connected', 'quote_only'):
                     session.market_clock.check_resume()
                 if work.live and self._owns_live_feed(work, session.generation):
                     work.clock = max(work.clock, session.market_now())
@@ -1179,8 +1233,8 @@ class BrokerRuntime:
                 if self.recovery_due and not self.monitor_disabled and time.time() >= self.recovery_due and not self.service.active_id:
                     self.recovery_due = None
                     if session.intent:
-                        self._start_market_clock()
                         self.contracts = await session.call('recover', limit=90)
+                        await self._activate_market_clock()
                         if (self.work is work and self._matches_account(work) and not self.service.active_id
                                 and session.status in ('connected', 'quote_only')):
                             self._update_reference()

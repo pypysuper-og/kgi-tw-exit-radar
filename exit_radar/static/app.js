@@ -364,6 +364,7 @@ function exitStatus(unit,quote){
   if(state.broker?.startup_mode==='broker'&&!monitorState(state.broker).active)return ['出場暫停',monitorState(state.broker).message];
   const order=state.orders.find(o=>o.id===unit.exit);
   const detail=order?orderStatus(order):'等待規則觸發或補掛';
+  if(unit.intent==='MANUAL'&&unit.manual_scope_change&&unit.position>0)return ['加碼後需人工處理','停止監控後又有進場成交。合併部位未自動出場，請核對全部剩餘股數。'];
   if(unit.intent==='MANUAL')return unit.control_hold_id?['已停止自動出場','手動介入，仍會核對成交與餘額']:['人工接手',detail];
   if(unit.close_warned)return ['收盤仍有餘倉',detail];
   const reason=!state.online?'行情或券商通道待恢復':(state.account_frozen??state.frozen)?state.recovery?.message||'帳務核對中':state.symbol_holds?.[unit.symbol];
@@ -664,7 +665,8 @@ function renderWorking(){
   }).join('')||'<tr><td colspan="6" class="empty-cell">'+(account&&!view?'尚未讀取在途委託。':'目前沒有尚未了結的委託。')+'</td></tr>';
   const names={pending:'已保存要求',submitted:'已送出，等待確認',confirmed:'已確認',unknown:'結果未明，正在補查',not_sent:'未送出',ended_before_confirmation:'原單已了結，撤單未生效'};
   $('control-results').innerHTML=controls.slice(-8).reverse().map(c=>{
-    const result=c.monitoring_stopped?' · 已停止此部位自動出場':
+    const result=c.stop_scope_changed?' · 新增成交，未停止監控，請重新確認':
+      c.monitoring_stopped?' · 已停止此部位自動出場':
       c.manual_intervention&&c.status==='confirmed'&&c.origin==='bubble_exit'?' · 維持自動監控':'';
     const action=c.action==='cancel'?(c.manual_intervention?'手動介入撤單':'撤單'):'歷史改價 '+c.price;
     return '<li><time>'+esc((c.updated_at||c.at||'').slice(11,19))+'</time><span>'+
@@ -693,7 +695,7 @@ function showOrderControl(id){
     return '<li>'+originLabel(r)+' <strong>'+esc(desc)+'</strong><p>'+esc(detail)+'</p>'+option+'</li>';
   }).join('');
   $('order-control-note').textContent=(intervention?
-    '預設繼續監控。出場條件成立時，系統可能再次掛單。勾選後，等撤單和成交明細確認，該部位的停利、停損及尾盤自動出場都會停止。':'')+
+    '預設繼續監控。出場條件成立時，系統可能再次掛單。勾選後，等撤單和成交明細確認，才會停止停利、停損與尾盤自動出場。確認前有新增進場成交，停止選項失效。停止後再加碼，合併部位請自行處理。':'')+
     (account?'送出後請核對券商回報，撤單前仍可能成交。':'只影響本機模擬帳本。');
   $('order-control-submit').textContent=bulk?'確認撤銷 '+rows.length+' 筆自動單':intervention?'確認手動介入並撤單':'確認撤單';
   $('order-control-error').textContent='';
@@ -885,6 +887,7 @@ function renderUnit(){
     ['未實現淨損益試算',market.hasPrice?signed(u.unrealized)+(market.fresh?'':' · 依最後成交估算'):'暫無估值'],
     ['已實現淨損益試算',u.realized==null?'待核對':signed(u.realized)],
     ['毛報酬率試算',market.hasPrice?fmt(u.pnl_pct,2)+'%':'暫無估值']);
+  if(u.manual_scope_change&&u.position>0)rows.push(['停止監控後有新增成交','原部位與加碼股數已合併，全部 '+fmt(u.position)+' 股請自行處理。']);
   if(u.last_intervention)rows.push(['最近手動介入',u.last_intervention.at.slice(11,19)+(u.last_intervention.stopped?' · 已停止自動出場':' · 維持自動監控')]);
   if(state.contracts[u.symbol]?.product==='ETF')rows.push(['ETF 賣出稅率試算',fmt(Number(u.sell_tax)*100,2)+'%']);
   if(!market.hasPrice&&u.position>0)rows.push(['以進場均價估算（含費用）',signed(u.unrealized)]);

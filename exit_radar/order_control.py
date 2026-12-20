@@ -40,6 +40,8 @@ def apply_control(state, event):
     else:
         record = controls[key]
         record.update(status=event['status'], message=event.get('message', ''), updated_at=event['at'])
+        if event['status'] == 'not_sent' and event.get('time_deferred'):
+            record['time_deferred'] = True
         logical = record.get('logical_order')
         if logical and event['status'] == 'not_sent' and record.get('manual_intervention'):
             order = s['orders'][logical]
@@ -73,10 +75,17 @@ def finish_manual_cancel(state, order, at):
                        message='原單已了結，未執行停止監控')
         return
     unit = state['units'][order['unit']]
-    stop = (control['stop_monitoring'] and unit['opened'] > unit['closed']
+    # Exit fills can shrink the confirmed residual. An entry changes its scope,
+    # even if an offsetting fill kept the net quantity unchanged.
+    changed = (control['stop_monitoring'] and unit['opened'] > unit['closed']
+               and unit['opened'] != control.get('entry_revision'))
+    stop = (control['stop_monitoring'] and not changed and unit['opened'] > unit['closed']
             and unit['exit'] in (None, control['logical_order']))
-    control.update(status='confirmed', updated_at=at, monitoring_stopped=stop,
-                   message='撤單已確認' + ('，已停止此部位自動出場' if stop else ''))
+    message = '撤單已確認' + ('，已停止此部位自動出場' if stop else '')
+    if changed:
+        control['stop_scope_changed'] = True
+        message += '，有新增進場成交，未停止監控。如需停止請重新確認'
+    control.update(status='confirmed', updated_at=at, monitoring_stopped=stop, message=message)
     unit['last_intervention'] = dict(control_id=key, at=at, order=control['logical_order'],
                                      stopped=stop)
     if stop:

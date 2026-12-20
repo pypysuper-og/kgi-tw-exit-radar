@@ -185,8 +185,8 @@ class MarketClock:
             self.request_check()
         self._last_sleep_bias, self._last_resume_check = bias, tick
 
-    async def run(self):
-        while True:
+    async def run(self, connected=None):
+        while connected is None or connected():
             self._requested.clear()
             self._last_sleep_bias, self._last_resume_check = _sleep_bias(), self.monotonic()
             self._polling = True

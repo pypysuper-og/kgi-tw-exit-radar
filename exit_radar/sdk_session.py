@@ -23,7 +23,7 @@ from .trading_time import TZ
 from .external_positions import classify_credit_fills, credit_report_balances
 from .order_options import WATCH_LIMIT, contract_for_day, observed_exit_phase
 from .prices import align, decimal, product_for, short_sale_limit, timed_best_price
-from .position_engine import CLOSING_START, MARKET_CLOSE
+from .position_engine import CLOSING_START, MARKET_CLOSE, MARKET_OPEN, entry_cutoff
 from .position_accounting import CREDIT_CONDITIONS, position_key, trade_conditions
 from .working_orders import opposite_in_flight
 from .windows_support import capture_failure, failure_details
@@ -904,6 +904,26 @@ class SDKSession:
             self.blocked_mutations += 1
             raise ControlNotSent('本次為唯讀驗證；禁止送單、改單及撤單')
 
+    @staticmethod
+    def _cancel_in_window(now, day, timing):
+        clock = now.time()
+        if now.strftime('%Y%m%d') != day or not MARKET_OPEN <= clock < MARKET_CLOSE:
+            return False
+        reason = timing['reason']
+        if reason == 'ENTRY_CUTOFF':
+            return clock >= market_time.fromisoformat(timing['cutoff'])
+        if reason == 'CLOSING_HANDOFF':
+            return clock >= CLOSING_START
+        if reason in ('TIMED_REPRICE', 'NO_FILL_REPRICE'):
+            if clock >= CLOSING_START:
+                return False
+            age = (now - datetime.fromisoformat(timing['progress_at'])).total_seconds()
+            if age < timing['interval']:
+                return False
+        if reason in ('TIMED_REPRICE', 'FORCE'):
+            return market_time.fromisoformat(timing['force']) <= clock < CLOSING_START
+        return reason == 'NO_FILL_REPRICE' and clock < market_time.fromisoformat(timing['force'])
+
     def _control_order(self, payload, *, attempt=None):
         self._assert_writable()
         row = self._inspect_control(payload)
@@ -912,9 +932,12 @@ class SDKSession:
         with self.lock:
             self._assert_writable()
             self._check_control_owner(payload)
+            now = self.market_now()
             if (not attempt or attempt.closed or attempt.started or time.monotonic() >= attempt.deadline
-                    or row.get('day') != self.market_now().strftime('%Y%m%d')):
+                    or row.get('day') != now.strftime('%Y%m%d')):
                 raise ControlNotSent('撤單已過期，請重新查看當日委託')
+            if payload.get('timing') and not self._cancel_in_window(now, row['day'], payload['timing']):
+                raise TimedExitDeferred('出場時段已變更，未送出原進場單撤單')
             attempt.started = True
         # Release the lock before native I/O. A timeout here is indeterminate.
         cancel(native)
@@ -1081,12 +1104,6 @@ class SDKSession:
                 raise TimedExitDeferred('尚未進入最後一盤，原單尚未送出')
             if limit != Decimal(cmd['price']):
                 raise ControlNotSent('當日停板價已變更，須核對後再補掛')
-        if timed:
-            send_clock = self.market_now().time()
-            if send_clock >= MARKET_CLOSE or (timed == 'FORCE') != (send_clock < CLOSING_START):
-                raise TimedExitDeferred('限定時間出場已跨時段，原單尚未送出')
-            if self.status != 'connected' or connection != (self.generation, self.account_key):
-                raise ControlNotSent('送出前連線或帳號已變更，沒有送出委託')
         if short_reference:
             now = self.market_now()
             with self.lock:
@@ -1096,6 +1113,24 @@ class SDKSession:
                     or not 0 <= (now - trade[1]).total_seconds() <= cmd['quote_max_age']
                     or trade[2] < short_reference):
                 raise ShortSaleDeferred(str(short_reference))
+        # Inventory, reports and the last quote read may cross a schedule boundary.
+        # The active ledger supplies the day and cutoffs, never the browser request.
+        now = self.market_now()
+        clock = now.time()
+        if self.status != 'connected' or connection != (self.generation, self.account_key):
+            raise ControlNotSent('送出前連線或帳號已變更，沒有送出委託')
+        if now.date() != trade_date or cmd.get('trade_day') != trade_date.isoformat():
+            raise ControlNotSent('送出前交易日已變更，沒有送出委託')
+        if timed:
+            start, end = ((market_time.fromisoformat(cmd['schedule']['force']), CLOSING_START)
+                          if timed == 'FORCE' else (CLOSING_START, MARKET_CLOSE))
+            if not start <= clock < end:
+                raise TimedExitDeferred('限定時間出場已跨時段，原單尚未送出')
+        elif not MARKET_OPEN <= clock < (entry_cutoff(cmd['schedule']) if entering else MARKET_CLOSE):
+            raise ControlNotSent('送出前已不在適用交易時段，沒有送出委託')
+        if clock >= CLOSING_START and (price_type != 'LMT' or cmd['tif'] != 'ROD'):
+            raise ControlNotSent('收盤集合競價只接受限價 ROD，沒有送出委託')
+        self._assert_writable()
         trade = self.api.Order.create_order(**kwargs)
         order = getattr(trade, 'order', None)
         broker_id = getattr(order, 'order_id', None)
@@ -1139,9 +1174,9 @@ class SDKSession:
             raise ControlNotSent('券商連線或帳號已變更，沒有送出撤單')
         if timed:
             now = self.market_now()
-            if now.time() >= MARKET_CLOSE:
+            if not self._cancel_in_window(now, expected['day'], timed):
                 return dict(ok=False, retained=True, same_price=None)
-            if timed['compare_price'] and now.time() < CLOSING_START:
+            if timed['reason'] == 'TIMED_REPRICE':
                 row = candidate[0]
                 book = self.timed_depth(connection[0], [row['symbol']]).get(row['symbol'])
                 price = timed_best_price(book, timed['side'], now, timed['max_age'], timed['low'], timed['high'], symbol=row['symbol'])
@@ -1149,6 +1184,11 @@ class SDKSession:
                     price = max(price, short_sale_limit(timed['short_sale_reference'], now.date(), symbol=row['symbol']))
                 if not row.get('price') or price is None or price == Decimal(row['price']):
                     return dict(ok=False, retained=True, same_price=str(price) if price is not None and row.get('price') else None)
+        if timed and not self._cancel_in_window(self.market_now(), expected['day'], timed):
+            return dict(ok=False, retained=True, same_price=None)
+        if self.status != 'connected' or connection != (self.generation, self.account_key):
+            raise ControlNotSent('券商連線或帳號已變更，沒有送出撤單')
+        self._assert_writable()
         self.api.Order.cancel_order(broker_id)
         return dict(ok=True)  # Request accepted, not a terminal report.
 

@@ -324,4 +324,7 @@ dialog p{font-size:var(--type-body);line-height:1.8}dialog p.hint{font-size:var(
 body.showcase-mode .monitoring-warning{display:none!important}
 body.showcase-mode>.app-header,body.showcase-mode .status-bar,body.showcase-mode .notification-stack,body.showcase-mode .metrics,body.showcase-mode .entry-panel,body.showcase-mode .workspace-footer,body.showcase-mode .desk-tabs{display:none!important}
 body.showcase-mode>main{padding:0}body.showcase-mode .workspace{grid-template-columns:minmax(0,1fr);flex:1;margin:0;gap:0}body.showcase-mode .work-area{gap:0}
+.workspace-footer{position:relative;padding-inline-end:24px}
+.workspace-footer .colophon{position:absolute;right:0;top:50%;transform:translateY(-50%);width:16px;height:24px;opacity:.14;pointer-events:none;user-select:none}
+@media(forced-colors:active){.workspace-footer .colophon{display:none}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}

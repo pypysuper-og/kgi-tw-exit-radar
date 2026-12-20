@@ -147,6 +147,25 @@ def short_sale_wait(state, unit, now):
     return not valid
 
 
+def entry_cutoff(config):
+    return min(CLOSING_START, time.fromisoformat(config['cool']), time.fromisoformat(config['force']))
+
+
+def scheduled_cancel_reason(order, unit):
+    # A queued cancellation from an older journal may have no reason.
+    # Keep independent protective cancellations outside the cutoff rule.
+    if order.get('cancel_reason'):
+        return order['cancel_reason']
+    if unit.get('external_closed') or unit['intent'] not in ('TP', 'FORCE', 'CLOSING'):
+        return None
+    if order['purpose'] == 'ENTRY':
+        return 'ENTRY_CUTOFF'
+    if (unit['intent'] == 'FORCE' and order['purpose'] in ('TP', 'STOP_ROD')
+            and _open_qty(order) == _remainder(unit)):
+        return 'FORCE'
+    return None
+
+
 def closing_intent(clock, config):
     if clock >= CLOSING_START:
         return 'CLOSING'
@@ -216,8 +235,7 @@ class _EventTransition:
 
         self.is_timer = kind == 'TIMER'
         self.session_exit = closing_intent(self.clock, self.config)
-        self.entry_cutoff = min(CLOSING_START, time.fromisoformat(self.config['cool']),
-                                time.fromisoformat(self.config['force']))
+        self.entry_cutoff = entry_cutoff(self.config)
         handler = self._HANDLERS.get(kind)
         if handler is None:
             raise ValueError('未知事件 ' + kind)
@@ -282,6 +300,8 @@ class _EventTransition:
             return
         native_id = order['broker_id']
         if not native_id:
+            if reason and not order['want_cancel']:
+                order['cancel_reason'] = reason
             order['want_cancel'] = True
             return
         order.update(cancel_pending=True, since=self.at)
@@ -292,9 +312,9 @@ class _EventTransition:
                 details['message'] = CANCEL_NOTES[reason]
         self._propose('CANCEL', order=order_id, order_id=native_id, unit=order['unit'], **details, **evidence)
 
-    def _cancel_entries(self, unit):
+    def _cancel_entries(self, unit, reason=None):
         for order_id in entries(unit):
-            self._request_cancel(order_id)
+            self._request_cancel(order_id, reason)
 
     def _create_order(self, unit, purpose, shares, price, *, stage=None):
         if shares <= 0 or self._blocked(unit):
@@ -403,6 +423,7 @@ class _EventTransition:
         if quote == Decimal(original):
             self._retain_timed_order(order_id, order, quote)
         else:
+            order['reprice_progress_at'] = max((mark for mark in progress if mark), key=stamp)
             self._request_cancel(order_id, 'TIMED_REPRICE', previous_price=str(original),
                                  next_price=str(quote), remaining=_open_qty(order))
 
@@ -480,7 +501,8 @@ class _EventTransition:
         untriggered_legacy_tp = (self._open_session and purpose == 'TP'
                                  and not order.get('take_profit_trigger'))
         if goal != 'TP' or unit['dirty'] or untriggered_legacy_tp:
-            self._request_cancel(order_id)
+            timed = goal == 'FORCE' and balance == shares
+            self._request_cancel(order_id, 'FORCE' if timed else None)
 
     def _start_exit(self, unit, phase, shares, restriction):
         goal = unit['intent']
@@ -576,7 +598,7 @@ class _EventTransition:
         if current not in PRIORITY_EXITS or goal == 'CLOSING' or (goal, current) == ('FORCE', 'EXTREME'):
             unit['intent'] = goal
         if not self._blocked(unit):
-            self._cancel_entries(unit)
+            self._cancel_entries(unit, 'ENTRY_CUTOFF' if goal in ('FORCE', 'CLOSING') else None)
             self._exit_step(unit)
 
     def _settle_simulation(self, unit, shares):
@@ -659,6 +681,7 @@ class _EventTransition:
         if take_profit:
             unit.pop('take_profit_trigger', None)
             unit['take_profit_after'] = self.at
+        order['reprice_progress_at'] = progress
         self._request_cancel(order_id, 'NO_FILL_REPRICE')
 
     def _remember_short_sale(self, symbol, reference, *, renew=False):
@@ -817,7 +840,7 @@ class _EventTransition:
         if order['purpose'] == 'ENTRY' and not unit['entry_id']:
             unit['entry_id'] = broker_id
         if order['want_cancel'] and not self._blocked(unit):
-            self._request_cancel(order_id)
+            self._request_cancel(order_id, order.get('cancel_reason'))
         self._exit_step(unit)
 
     def _accept_fill(self):
@@ -960,11 +983,13 @@ class _EventTransition:
         if not order['cancel_pending'] or order['terminal']:
             return
         timed = self.event['type'] == 'TIMED_CANCEL_RETAINED'
-        reasons = ('TIMED_REPRICE', 'CLOSING_HANDOFF') if timed else ('NO_FILL_REPRICE',)
-        if order.get('cancel_reason') not in reasons:
+        reasons = ('TIMED_REPRICE', 'CLOSING_HANDOFF', 'ENTRY_CUTOFF', 'FORCE') if timed else ('NO_FILL_REPRICE',)
+        reason = order.get('cancel_reason') or scheduled_cancel_reason(order, self.units[order['unit']])
+        if reason not in reasons:
             return
         order.update(cancel_pending=False, want_cancel=False)
         order.pop('cancel_reason', None)
+        order.pop('reprice_progress_at', None)
         if timed and self.event['same_price'] is not None:
             self._retain_timed_order(order_id, order, self.event['same_price'])
 
@@ -1159,7 +1184,7 @@ class _EventTransition:
                 continue
             self._refresh_limits(unit)
             if self.clock >= self.entry_cutoff:
-                self._cancel_entries(unit)
+                self._cancel_entries(unit, 'ENTRY_CUTOFF')
             if self.session_exit or unit['intent'] == 'STOP':
                 self._request_exit(unit, self.session_exit or 'STOP')
             else:
@@ -1285,7 +1310,7 @@ class _EventTransition:
         if self._blocked(unit):
             return
         if self.clock >= self.entry_cutoff:
-            self._cancel_entries(unit)
+            self._cancel_entries(unit, 'ENTRY_CUTOFF')
         if shares > 0:
             if self.session_exit:
                 self._request_exit(unit, self.session_exit)

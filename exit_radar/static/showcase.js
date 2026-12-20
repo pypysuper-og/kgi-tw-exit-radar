@@ -58,7 +58,7 @@
     const project=p=>{
       const price=quote(p,time),direction=p.side==='LONG'?1:-1;
       const pnl=Math.round((price-p.cost)*p.lots*1000*direction);
-      return {...p,price,pnl,pct:(price-p.cost)/p.cost*100*direction,
+      return {...p,price,pnl,pct:price===p.cost?0:(price-p.cost)/p.cost*100*direction,
         phase:time>=p.exit?'exiting':'active',departure:Math.max(0,Math.min(1,(time-p.exit)/departureDuration))};
     };
     const residents=filled.filter(p=>time<p.exit+departureDuration).map(project);
