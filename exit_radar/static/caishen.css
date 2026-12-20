@@ -1,5 +1,16 @@
 /* The native checkbox owns the visual preference for this window. */
-.mode-introduction .engraving { display: none; }
+@media (forced-colors: none) {
+  .mode-introduction::after,
+  #bubbles > .bubble-backdrop > .ambient-bubble:nth-child(4)::after {
+    position: absolute; pointer-events: none;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 54' fill='none' stroke='black' stroke-width='2.55' stroke-linecap='butt' stroke-linejoin='miter'%3E%3Cpath d='M18 49V3L30 11L18 19 M6 37L30 21V42 M15 15L6 21L30 37 M6 21V42'/%3E%3Cpath d='M6 42L18 50L30 42'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  :root:not(:has(#caishen-theme:checked, #initial-mode-dialog[open])) #bubbles > .bubble-backdrop > .ambient-bubble:nth-child(4)::after {
+    content: ""; left: 55%; top: 54%; width: 10px; height: 15px;
+    transform: translate(-50%,-50%) rotate(-12deg);
+    background: #396b95; opacity: .24;
+  }
+}
 .mode-theme-row {
   display: flex;
   align-items: center;
@@ -219,10 +230,10 @@
                 linear-gradient(90deg,#fffae9 14%,#fff7e1bb 63%,transparent),var(--landscape) center 65% / cover;
   }
   @media (forced-colors: none) {
-    .mode-introduction .engraving {
-      display: block; position: absolute; right: 80px; top: calc(50% + 38px);
-      width: 9px; height: 13.5px; transform: translate(50%,-50%) rotate(-5deg);
-      color: #914306; opacity: .23; pointer-events: none; user-select: none;
+    .mode-introduction::after {
+      content: ""; right: 80px; top: calc(50% - 38.6px);
+      width: 5px; height: 7.5px; transform: translate(50%,-50%) rotate(-5deg);
+      background: #163f29; opacity: .42;
     }
   }
   .mode-introduction h2 { margin-right: 0; color: var(--lacquer); }
