@@ -217,7 +217,9 @@ main > section.faq { padding-top: 14px; }
 .start li strong { font-size: 1.14rem; }
 .start li span { grid-column: 2; color: #f3d6c5; margin-top: 6px; }
 .release { color: #ffe0b8; font-weight: 600; padding: 9px; }
-footer { padding: 42px 0 32px; background: #1b0406; }
+footer { position: relative; padding: 42px 0 46px; background: #1b0406; }
+footer .colophon { position: absolute; right: 14px; bottom: 12px; width: 20px; height: 30px; color: #edc8a0; opacity: .1; pointer-events: none; user-select: none; }
+
 .signoff, .signoff>div { gap: 25px; justify-content: space-between; }
 .signoff>div { font-size: .93rem; color: #f4dac9; }
 footer p { margin-top: 26px; font-size: .87rem; color: #d2b4a7; }
@@ -416,6 +418,6 @@ footer p a { text-decoration: underline; }
 @media (forced-colors: active) {
   button, .btn { border: 1px solid; }
   #price { appearance: auto; }
-  .range-track { display: none; }
+  .range-track, footer .colophon { display: none; }
   .steps li[aria-current] { text-decoration: underline; }
 }
