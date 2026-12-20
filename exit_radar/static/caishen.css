@@ -1,4 +1,5 @@
 /* The native checkbox owns the visual preference for this window. */
+.mode-introduction .engraving { display: none; }
 .mode-theme-row {
   display: flex;
   align-items: center;
@@ -211,10 +212,18 @@
   .mode-theme-switch input:checked { background: var(--lacquer); border-color: #a86c35; }
   .mode-theme-row .mode-eyebrow, .mode-theme-switch { color: var(--bronze); }
   .mode-introduction {
+    position: relative;
     display: grid; align-content: center; min-height: 137px;
     margin-top: 12px; padding: 16px 162px 16px 20px; border: 1px solid #d7b87e; border-radius: 12px;
     background: var(--mascot) right 20px center / auto 120px no-repeat,
                 linear-gradient(90deg,#fffae9 14%,#fff7e1bb 63%,transparent),var(--landscape) center 65% / cover;
+  }
+  @media (forced-colors: none) {
+    .mode-introduction .engraving {
+      display: block; position: absolute; right: 80px; top: calc(50% + 38px);
+      width: 9px; height: 13.5px; transform: translate(50%,-50%) rotate(-5deg);
+      color: #914306; opacity: .23; pointer-events: none; user-select: none;
+    }
   }
   .mode-introduction h2 { margin-right: 0; color: var(--lacquer); }
   .initial-mode-dialog .mode-intro { color: #65452e; }
