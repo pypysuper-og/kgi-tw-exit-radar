@@ -446,7 +446,10 @@ class BrokerWorkspace(LiveWorkspace):
                 continue
             order = self.state['orders'][key]
             unit = self.state['units'][order['unit']]
-            if order['purpose'] == 'IOC':
+            if order.get('quote_revoked') and not (order['broker_id'] or order['filled'] or order['terminal']):
+                self.withdraw_local(key, '行情已重新連線，舊連線尚未送出的提案失效')
+                retired = True
+            elif order['purpose'] == 'IOC':
                 self.withdraw_local(key, '舊版自動出場 IOC 尚未送出，改按 ROD 規則處理')
                 retired = True
             elif order['want_cancel'] or (order['purpose'] != 'ENTRY' and order['qty'] > unit['opened'] - unit['closed']):

@@ -150,11 +150,29 @@ def entry_cutoff(config):
     return min(CLOSING_START, time.fromisoformat(config['cool']), time.fromisoformat(config['force']))
 
 
+def invalidate_exit_quotes(state):
+    """An explicit session change retires only decisions that are still local."""
+    state.update(quotes={}, exit_market={})
+    for unit in state['units'].values():
+        unit.pop('stop_basis', None)
+        order = state['orders'].get(unit.get('exit'))
+        if not order or not order.get('broker_id'):
+            unit.pop('take_profit_trigger', None)
+        if (order and not order.get('broker_id') and not order.get('filled')
+                and not order.get('terminal') and order.get('exit_stage') != 'CLOSING'):
+            # The dispatcher alone can prove that the SDK was never called.
+            order['quote_revoked'] = True
+
+
 def scheduled_cancel_reason(order, unit):
     # A queued cancellation from an older journal may have no reason.
     # Keep independent protective cancellations outside the cutoff rule.
     if order.get('cancel_reason'):
         return order['cancel_reason']
+    if (unit['intent'] in ('STOP', 'EXTREME') and unit.get('exit_trigger')
+            and not unit.get('external_closed') and order['purpose'] in ('TP', 'ENTRY')
+            and (order['purpose'] == 'ENTRY' or 'qty' not in order or _open_qty(order) <= _remainder(unit))):
+        return 'STOP_TRIGGER'
     if unit.get('external_closed') or unit['intent'] not in ('TP', 'FORCE', 'CLOSING'):
         return None
     if order['purpose'] == 'ENTRY':
@@ -327,7 +345,8 @@ class _EventTransition:
             restriction = short_sale_restriction(self.book, unit, self.now)
             if restriction:
                 reference = restriction['reference']
-                price = max(Decimal(price), short_sale_limit(reference, self.day, symbol=symbol))
+                if purpose != 'TIMED_ROD':
+                    price = max(Decimal(price), short_sale_limit(reference, self.day, symbol=symbol))
                 extras.update(short_sale_reference=reference,
                               short_sale_trade_at=self.book['quotes'][symbol]['at'],
                               quote_max_age=self.config['stale_seconds'])
@@ -387,8 +406,12 @@ class _EventTransition:
     def _best_exit_price(self, unit):
         depth = self.event.get('timed_depth', {}) if self.live_prices else self.book['quotes']
         close_side = 'LONG' if unit['side'] == 'SHORT' else 'SHORT'
+        restriction = short_sale_restriction(self.book, unit, self.now)
+        minimum = (short_sale_limit(restriction['reference'], self.day, symbol=unit['symbol'])
+                   if restriction else None)
         return timed_best_price(depth.get(unit['symbol']), close_side, self.now,
-                                self.config['stale_seconds'], unit['low'], unit['high'], symbol=unit['symbol'])
+                                self.config['stale_seconds'], unit['low'], unit['high'],
+                                symbol=unit['symbol'], minimum_sell=minimum)
 
     def _operator_controls(self, order_id):
         return any(c.get('logical_order') == order_id and c['status'] in OPEN_CONTROLS
@@ -416,9 +439,7 @@ class _EventTransition:
         if quote is None:
             unit['state'] = 'TIMED_ROD_WAIT_DEPTH'
             return
-        restriction = short_sale_restriction(self.book, unit, self.now)
-        if restriction:
-            quote = max(quote, short_sale_limit(restriction['reference'], self.day, symbol=unit['symbol']))
+
         if quote == Decimal(original):
             self._retain_timed_order(order_id, order, quote)
         else:
@@ -501,6 +522,9 @@ class _EventTransition:
                                  and not order.get('take_profit_trigger'))
         if goal != 'TP' or unit['dirty'] or untriggered_legacy_tp:
             timed = goal == 'FORCE' and balance == shares
+            if timed and self._best_exit_price(unit) is None:
+                unit['state'] = 'TIMED_ROD_WAIT_DEPTH'
+                return
             self._request_cancel(order_id, 'FORCE' if timed else None)
 
     def _start_exit(self, unit, phase, shares, restriction):
@@ -773,9 +797,7 @@ class _EventTransition:
         if opening:
             self.book.update(phase='RECONCILE', frozen=True, ready=True, exit_market={})
             if self.live_prices:
-                self.book['quotes'] = {}
-                for unit in self.units.values():
-                    unit.pop('stop_basis', None)
+                invalidate_exit_quotes(self.book)
             self._propose('RECONCILE_REQUIRED')
 
     def _enter(self):
@@ -996,7 +1018,7 @@ class _EventTransition:
         if not order['cancel_pending'] or order['terminal']:
             return
         timed = self.event['type'] == 'TIMED_CANCEL_RETAINED'
-        reasons = ('TIMED_REPRICE', 'CLOSING_HANDOFF', 'ENTRY_CUTOFF', 'FORCE') if timed else ('NO_FILL_REPRICE',)
+        reasons = ('TIMED_REPRICE', 'CLOSING_HANDOFF', 'ENTRY_CUTOFF', 'FORCE', 'STOP_TRIGGER') if timed else ('NO_FILL_REPRICE',)
         reason = order.get('cancel_reason') or scheduled_cancel_reason(order, self.units[order['unit']])
         if reason not in reasons:
             return
@@ -1142,9 +1164,7 @@ class _EventTransition:
     def _on_disconnect(self):
         self._reconnect(1)
         if self.live_prices:
-            self.book.update(quotes={}, exit_market={})
-            for unit in self.units.values():
-                unit.pop('stop_basis', None)
+            invalidate_exit_quotes(self.book)
         self._alert('斷線凍結：未知結果委託不得重送')
 
     def _on_health(self):

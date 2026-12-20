@@ -126,13 +126,16 @@ def current_book(book, now, max_age):
         return False
 
 
-def timed_best_price(book, side, now, max_age, low, high, *, symbol=None):
+def timed_best_price(book, side, now, max_age, low, high, *, symbol=None, minimum_sell=None):
     """Select a valid contra-side limit at the time of a new pricing decision."""
     if not current_book(book, now, max_age):
         return None
     field = 'ask' if side == 'LONG' else 'bid'
     try:
         price = decimal(book[field])
+        # A minimum permitted sell price cannot improve the bid actually displayed.
+        if side == 'SHORT' and minimum_sell is not None and price < minimum_sell:
+            return None
         if (book[field + '_shares'] > 0 and D(low) <= price <= D(high)
                 and align(price, True, now.date(), symbol=symbol) == price):
             return price

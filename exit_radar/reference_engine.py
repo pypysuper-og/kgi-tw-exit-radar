@@ -3,7 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Decimal as D
 
-from .position_engine import reduce as base_reduce
+from .position_engine import invalidate_exit_quotes, reduce as base_reduce
 from .position_accounting import average, upgrade, allocate_close
 from .order_options import contract_for_day
 from .prices import guard_ticks, limit_guard, targets
@@ -57,10 +57,7 @@ def reduce(state, event):
         else:
             prepared.update(frozen=True, phase='RECONCILE')
         if event.get('clear_quotes'):
-            prepared['quotes'] = {}
-            prepared['exit_market'] = {}
-            for unit in prepared['units'].values():
-                unit.pop('stop_basis', None)
+            invalidate_exit_quotes(prepared)
         return prepared, []
     if event['type'] == 'LOCAL_WITHDRAW':
         prepared = deepcopy(state)

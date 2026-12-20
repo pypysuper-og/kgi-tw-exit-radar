@@ -408,7 +408,8 @@ class BrokerRuntime:
         work.set_recording_context(context)
         self._update_reference()
         work.online = True
-        if isinstance(work, BrokerWorkspace) and work.connection_generation != session.generation:
+        if isinstance(work, BrokerWorkspace) and (not same_book or work.connection_generation != session.generation):
+            self.books.clear()
             work._send('RECHECK_REQUIRED', clear_quotes=True)
         work.connection_generation = session.generation
         work.subscriptions = set(session.watch)
@@ -592,6 +593,7 @@ class BrokerRuntime:
             self.work.desired_subscriptions.discard(symbol)
             self.work.subscriptions.discard(symbol)
             self.work.fresh_symbols.discard(symbol)
+            self.books.pop(symbol, None)
             if self.service.startup_mode == 'paper':
                 self.work.paper_depth.pop(symbol, None)
                 self.work.paper_notices.pop(symbol, None)
@@ -870,9 +872,12 @@ class BrokerRuntime:
             timing = None if protective else dict(
                 reason='FORCE' if intent == 'FORCE' else 'CLOSING_HANDOFF',
                 force=work.state['config']['force'])
+            if (intent in ('STOP', 'EXTREME') and unit.get('exit_trigger')
+                    and not unit.get('external_closed')):
+                timing = dict(reason='STOP_TRIGGER', trigger_at=unit['exit_trigger'].get('trade_at'))
             for source in unit.get('source_orders', [unit['source_order']] if unit.get('source_order') else []):
                 # A separate protective cause remains valid without a schedule.
-                if source not in needed or protective:
+                if source not in needed or (protective and needed[source] is not None):
                     needed[source] = timing
         for row in self.working_view['orders']:
             if self.service.stop_requested.is_set():
@@ -924,6 +929,17 @@ class BrokerRuntime:
                 work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='unknown', message='原進場單撤單結果未明，持續查詢')
             self.reports_at = 0
 
+    @staticmethod
+    def _wait_for_trigger(work, kind, key, row, at):
+        # Only the SDK adapter can prove this leg did not reach the broker.
+        # Keep the original job and price until the clock reaches its cited trade.
+        row['trigger_not_before'] = at.isoformat()
+        if kind == 'create':
+            row['send_state'] = 'queued'
+        work._save()
+        work.mark_dispatch(kind, key, 'queued')
+        work.jobs.append((kind, key))
+
     async def _job(self):
         work = self.work
         session = self.session
@@ -941,6 +957,9 @@ class BrokerRuntime:
 
         for i, (kind, key) in sorted(enumerate(work.jobs), key=exit_first):
             row = work.venue[key]
+            pending = row.get('trigger_not_before')
+            if pending and not row['terminal'] and session.market_now() < datetime.fromisoformat(pending):
+                continue
             if kind == 'cancel':
                 if row['terminal'] or (work.reports_generation == self.session.generation and key in work.reports_observed):
                     break
@@ -950,6 +969,7 @@ class BrokerRuntime:
             return
         work.jobs.pop(i)
         row = work.venue[key]
+        row.pop('trigger_not_before', None)
         if kind == 'cancel':
             if row['terminal']:
                 return
@@ -957,7 +977,7 @@ class BrokerRuntime:
             order = state['orders'][key]
             unit = state['units'][cmd['unit']]
             reason = scheduled_cancel_reason(order, unit)
-            if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF') and short_sale_wait(
+            if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF', 'FORCE') and short_sale_wait(
                     state, unit, work.clock):
                 work.mark_dispatch('cancel', key, 'retired')
                 row['cancel_sent'] = False
@@ -968,7 +988,7 @@ class BrokerRuntime:
             self.service._set_stage('正在提交撤單；等待券商終態確認')
             work.mark_dispatch('cancel', key, 'started')
             args = (row['broker_id'], connection)
-            if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF', 'ENTRY_CUTOFF', 'FORCE'):
+            if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF', 'ENTRY_CUTOFF', 'FORCE', 'STOP_TRIGGER'):
                 config = state['config']
                 timing = dict(reason=reason, force=config['force'], cutoff=entry_cutoff(config).isoformat())
                 if reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE'):
@@ -977,9 +997,11 @@ class BrokerRuntime:
                     timing.update(progress_at=max(filter(None, progress), default=order['since'],
                                                   key=datetime.fromisoformat),
                                   interval=exit_reprice_seconds(config))
-                if reason == 'TIMED_REPRICE':
+                if reason == 'STOP_TRIGGER':
+                    timing['trigger_at'] = unit['exit_trigger'].get('trade_at')
+                if reason in ('FORCE', 'TIMED_REPRICE'):
                     timing.update(side=cmd['side'], max_age=config['stale_seconds'], low=unit['low'], high=unit['high'])
-                if (reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF')
+                if (reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF', 'FORCE')
                         and unit.get('exit_cond') == 'SHORT_DayTrade'):
                     timing.update(short_sale_exit=True, high=unit['high'], max_age=config['stale_seconds'])
                     restriction = short_sale_restriction(state, unit, work.clock)
@@ -988,13 +1010,19 @@ class BrokerRuntime:
                                       short_sale_trade_at=state['quotes'][cmd['symbol']]['at'])
                 expected = dict(symbol=cmd['symbol'], side='B' if cmd['side'] == 'LONG' else 'S',
                                 day=state['day'].replace('-', ''))
-                if reason in ('TIMED_REPRICE', 'NO_FILL_REPRICE'):
+                if reason in ('TIMED_REPRICE', 'NO_FILL_REPRICE', 'FORCE'):
                     expected.update(filled=order['filled'], quantity=order['qty'])
                 args += (expected, timing)
             try:
                 result = await session.call('cancel', *args)
+            except MarketExitDeferred as error:
+                BrokerRuntime._wait_for_trigger(work, kind, key, row, error.not_before)
+                return
             except ControlNotSent:
-                return  # The former account no longer owns this SDK connection.
+                if (reason != 'STOP_TRIGGER' or self.work is not work
+                        or connection != (session.generation, session.account_key)):
+                    return  # The former account no longer owns this SDK connection.
+                result = dict(ok=False, retained=True, same_price=None)
             except BoundaryError as error:
                 if self.session.status != 'connected':
                     raise
@@ -1048,6 +1076,9 @@ class BrokerRuntime:
                 work._drain()
                 return
             except MarketExitDeferred as error:
+                if error.not_before is not None:
+                    BrokerRuntime._wait_for_trigger(work, kind, key, row, error.not_before)
+                    return
                 work.withdraw_local(key, str(error), market_status=dict(phase=error.phase, at=error.at.isoformat()))
                 work._drain()
                 work._log('MARKET_EXIT_WAIT', str(error), order=key, symbol=symbol)
