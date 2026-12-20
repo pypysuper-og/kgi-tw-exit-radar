@@ -442,9 +442,20 @@ class BrokerWorkspace(LiveWorkspace):
         retired = False
         for kind, key in list(self.jobs):
             row = self.venue[key]
+            order = self.state['orders'][key]
+            if kind == 'cancel' and order.get('cancel_reason') == 'REVOKED_STOP':
+                # A started/uncertain cancellation is not in this queue. Wait for
+                # its reports rather than treating that broker effect as unsent.
+                self.jobs.remove((kind, key))
+                self.mark_dispatch(kind, key, 'retired')
+                row['cancel_sent'] = False
+                row.pop('trigger_not_before', None)
+                self._send('TIMED_CANCEL_RETAINED', order=key, same_price=None)
+                self._save()
+                retired = True
+                continue
             if kind != 'create' or row.get('send_state') != 'queued':
                 continue
-            order = self.state['orders'][key]
             unit = self.state['units'][order['unit']]
             if order.get('quote_revoked') and not (order['broker_id'] or order['filled'] or order['terminal']):
                 self.withdraw_local(key, '行情已重新連線，舊連線尚未送出的提案失效')

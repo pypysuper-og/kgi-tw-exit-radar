@@ -8,6 +8,13 @@ PRICE_TYPES = ('LMT', 'MKT', 'LimitUp', 'LimitDown', 'Reference')
 TIME_IN_FORCE = ('ROD', 'IOC', 'FOK')
 
 
+def accept_exit_phase(previous_at, previous_phase, at, phase):
+    """At a tied exchange timestamp an ambiguous replay can only narrow eligibility."""
+    if at != previous_at:
+        return at > previous_at
+    return phase != previous_phase and (phase == 'UNKNOWN' or previous_phase == 'CONTINUOUS')
+
+
 def observed_exit_phase(phase, observed, now):
     """A quiet symbol does not change the exchange's last confirmed trading mode."""
     if observed.date() != now.date() or observed > now:

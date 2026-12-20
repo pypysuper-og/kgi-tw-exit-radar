@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import time, timedelta
 from decimal import Decimal
 
-from .order_options import contract_for_day, observed_exit_phase
+from .order_options import accept_exit_phase, contract_for_day, observed_exit_phase
 from .position_accounting import (
     active_order, allocate_close, allocate_entry, average, entries, find_cycle,
     is_credit, new_cycle, position_key,
@@ -150,17 +150,47 @@ def entry_cutoff(config):
     return min(CLOSING_START, time.fromisoformat(config['cool']), time.fromisoformat(config['force']))
 
 
+def revoke_unsubmitted_stop(unit):
+    """Re-arm price monitoring only when there is no outstanding stop effect."""
+    if unit.get('intent') in ('STOP', 'EXTREME') and unit.get('exit_trigger'):
+        unit.pop('exit_trigger')
+        unit.pop('stop_basis', None)
+        unit['intent'] = 'TP'
+        unit['state'] = 'TP_PENDING' if unit.get('exit') else 'EXIT_WATCH'
+
+
 def invalidate_exit_quotes(state):
-    """An explicit session change retires only decisions that are still local."""
+    """A new feed cannot give an old conditional decision a second life."""
+    quotes = state.get('quotes', {})
     state.update(quotes={}, exit_market={})
     for unit in state['units'].values():
-        unit.pop('stop_basis', None)
         order = state['orders'].get(unit.get('exit'))
-        if not order or not order.get('broker_id'):
-            unit.pop('take_profit_trigger', None)
+        # A restored subscription may replay the previous connection's last print.
+        for source in (quotes.get(unit.get('symbol')), unit.get('exit_trigger'),
+                       unit.get('take_profit_trigger')):
+            if source:
+                at = source.get('trade_at') or source.get('at')
+                if at and (not unit.get('trigger_after') or stamp(at) > stamp(unit['trigger_after'])):
+                    unit['trigger_after'] = at
+        unit.pop('stop_basis', None)
+        unit.pop('take_profit_trigger', None)
+        if unit.get('intent') in ('STOP', 'EXTREME') and unit.get('exit_trigger'):
+            for key in [*entries(unit), unit.get('exit')]:
+                leg = state['orders'].get(key)
+                if (not leg or not (leg.get('cancel_pending') or leg.get('want_cancel'))
+                        or scheduled_cancel_reason(leg, unit) != 'STOP_TRIGGER'):
+                    continue
+                if leg.get('cancel_pending'):
+                    # Only the dispatch queue can establish whether this can retire.
+                    leg['cancel_reason'] = 'REVOKED_STOP'
+                else:
+                    leg['want_cancel'] = False
+                    leg.pop('cancel_reason', None)
+            if not order or order.get('purpose') in ('TP', 'ENTRY'):
+                revoke_unsubmitted_stop(unit)
         if (order and not order.get('broker_id') and not order.get('filled')
                 and not order.get('terminal') and order.get('exit_stage') != 'CLOSING'):
-            # The dispatcher alone can prove that the SDK was never called.
+            # An unacknowledged stop can still be in flight. Wait for the dispatcher.
             order['quote_revoked'] = True
 
 
@@ -1018,7 +1048,7 @@ class _EventTransition:
         if not order['cancel_pending'] or order['terminal']:
             return
         timed = self.event['type'] == 'TIMED_CANCEL_RETAINED'
-        reasons = ('TIMED_REPRICE', 'CLOSING_HANDOFF', 'ENTRY_CUTOFF', 'FORCE', 'STOP_TRIGGER') if timed else ('NO_FILL_REPRICE',)
+        reasons = ('TIMED_REPRICE', 'CLOSING_HANDOFF', 'ENTRY_CUTOFF', 'FORCE', 'STOP_TRIGGER', 'REVOKED_STOP') if timed else ('NO_FILL_REPRICE',)
         reason = order.get('cancel_reason') or scheduled_cancel_reason(order, self.units[order['unit']])
         if reason not in reasons:
             return
@@ -1047,7 +1077,7 @@ class _EventTransition:
     def _observe_market(self, symbol, at, phase):
         market = self.book.setdefault('exit_market', {})
         previous = market.get(symbol)
-        if previous and at < stamp(previous['at']):
+        if previous and not accept_exit_phase(stamp(previous['at']), previous['phase'], at, phase):
             return False
         market[symbol] = {'at': at.isoformat(), 'phase': phase}
         return True
@@ -1104,6 +1134,8 @@ class _EventTransition:
                 self._evaluate_thresholds(unit, quote, timestamp, product if eligible else None)
 
     def _evaluate_thresholds(self, unit, quote, timestamp, product):
+        if unit.get('trigger_after') and timestamp <= stamp(unit['trigger_after']):
+            return
         fills = unit.get('entry_fills')
         if fills and (self.live_prices or self.event.get('retained_trade')):
             opened_at = stamp(fills[-1]['at'])
@@ -1171,6 +1203,8 @@ class _EventTransition:
         self.book['last_health'] = self.at
         message = self.event
         if not (message['api_ok'] and message['report_channel_ok'] and message['quote_channel_ok']):
+            if self.live_prices:
+                invalidate_exit_quotes(self.book)
             self._reconnect(1)
             self._alert('連線／通道檢測失敗')
 

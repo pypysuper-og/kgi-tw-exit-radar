@@ -3,7 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Decimal as D
 
-from .position_engine import invalidate_exit_quotes, reduce as base_reduce
+from .position_engine import invalidate_exit_quotes, reduce as base_reduce, revoke_unsubmitted_stop
 from .position_accounting import average, upgrade, allocate_close
 from .order_options import contract_for_day
 from .prices import guard_ticks, limit_guard, targets
@@ -66,6 +66,10 @@ def reduce(state, event):
             raise ValueError('只有尚未送出的空白委託可在本機撤回')
         order['cancel_pending'] = True
         order['local_withdraw'] = True
+        if order.get('quote_revoked') and order['purpose'] in ('STOP_ROD', 'MARKET_ROD', 'EXTREME', 'IOC'):
+            unit = prepared['units'][order['unit']]
+            if unit.get('exit') == event['order']:
+                revoke_unsubmitted_stop(unit)
         if event.get('wait_for_trade'):
             prepared['quotes'].pop(prepared['units'][order['unit']]['symbol'], None)
         market_status = event.get('market_status')

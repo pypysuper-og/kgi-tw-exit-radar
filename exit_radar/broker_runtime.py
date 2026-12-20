@@ -874,6 +874,10 @@ class BrokerRuntime:
                 force=work.state['config']['force'])
             if (intent in ('STOP', 'EXTREME') and unit.get('exit_trigger')
                     and not unit.get('external_closed')):
+                pending = work.state['orders'].get(unit.get('exit'))
+                if (work.state['frozen'] or work.reports_generation != session.generation
+                        or pending and pending.get('quote_revoked') and not pending.get('broker_id')):
+                    continue
                 timing = dict(reason='STOP_TRIGGER', trigger_at=unit['exit_trigger'].get('trade_at'))
             for source in unit.get('source_orders', [unit['source_order']] if unit.get('source_order') else []):
                 # A separate protective cause remains valid without a schedule.
@@ -924,7 +928,10 @@ class BrokerRuntime:
                 work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='not_sent',
                            time_deferred=True, message=str(error))
             except ControlNotSent:
-                work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='not_sent', message='原單已變更，未送出撤單')
+                interrupted = bool(timing and timing['reason'] == 'STOP_TRIGGER'
+                                   and (session.interrupted or generation != session.generation))
+                work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='not_sent',
+                           time_deferred=interrupted, message='連線中斷，未送出撤單' if interrupted else '原單已變更，未送出撤單')
             except Exception:
                 work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='unknown', message='原進場單撤單結果未明，持續查詢')
             self.reports_at = 0
@@ -1019,9 +1026,10 @@ class BrokerRuntime:
                 BrokerRuntime._wait_for_trigger(work, kind, key, row, error.not_before)
                 return
             except ControlNotSent:
-                if (reason != 'STOP_TRIGGER' or self.work is not work
-                        or connection != (session.generation, session.account_key)):
-                    return  # The former account no longer owns this SDK connection.
+                if reason != 'STOP_TRIGGER' or self.work is not work:
+                    return
+                # The adapter proved no call occurred. Release this local pending
+                # flag even if the generation changed during the final read.
                 result = dict(ok=False, retained=True, same_price=None)
             except BoundaryError as error:
                 if self.session.status != 'connected':

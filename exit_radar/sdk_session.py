@@ -21,7 +21,7 @@ from uuid import uuid4
 
 from .trading_time import TZ
 from .external_positions import classify_credit_fills, credit_report_balances
-from .order_options import WATCH_LIMIT, contract_for_day, observed_exit_phase
+from .order_options import WATCH_LIMIT, accept_exit_phase, contract_for_day, observed_exit_phase
 from .prices import align, decimal, product_for, short_sale_limit, timed_best_price
 from .position_engine import CLOSING_START, MARKET_CLOSE, MARKET_OPEN, entry_cutoff
 from .position_accounting import CREDIT_CONDITIONS, position_key, trade_conditions
@@ -296,27 +296,57 @@ class SDKSession:
         computer = datetime.now(TZ)
         received = self.market_now(computer)
         evidence = raw_exit_market(copied, received)
+        superseded = False
         book_update = (copied['data_type'] == 1 and copied['exchange'] in ('TWSE', 'OTC'))
         if evidence or book_update:
             with self.lock:
                 if generation != self.generation:
                     return
-                prior = self.market_order_status.get(copied['symbol'])
                 if evidence:
+                    symbol = copied['symbol']
                     at, phase = evidence
-                    if not prior or prior[0] != generation or at >= prior[1]:
-                        self.market_order_status[copied['symbol']] = (generation, at, phase == 'CONTINUOUS', phase)
+                    prior = self.market_order_status.get(symbol)
                     flags = quote_flags(copied)
                     if (copied['data_type'] == 2 and flags and regular_match(flags)
                             and match_volume(copied)):
-                        recent = self.last_regular_trades.get(copied['symbol'])
-                        if not recent or recent[0] != generation or at >= recent[1]:
-                            self.last_regular_trades[copied['symbol']] = (
-                                generation, at, Decimal(str(copied['close'])), received)
+                        superseded = not self._remember_match(copied, generation, at, received)
+                    if (not prior or prior[0] != generation
+                            or accept_exit_phase(prior[1], prior[3], at, phase)):
+                        self.market_order_status[symbol] = (generation, at, phase == 'CONTINUOUS', phase)
+                    elif at < prior[1] or phase != prior[3]:
+                        superseded = True
                 if book_update:
                     remember_exit_book(self.timed_books, copied, received)
         self._event('quote', raw=copied, received_at=received.isoformat(), generation=generation,
-                    computer_received_at=computer.isoformat())
+                    computer_received_at=computer.isoformat(), superseded_match=superseded)
+
+    def _remember_match(self, raw, generation, at, received):
+        """Order tied trades by cumulative volume, never by callback arrival."""
+        symbol = raw['symbol']
+        price = Decimal(str(raw['close']))
+        try:
+            total = number(raw.get('total_volume'))
+            if total < match_volume(raw):
+                total = None
+        except (ArithmeticError, BoundaryError, TypeError, ValueError):
+            total = None
+        recent = self.last_regular_trades.get(symbol)
+        if recent and recent[0] == generation:
+            if at < recent[1]:
+                return False
+            if at == recent[1]:
+                old_total = recent[4] if len(recent) == 5 else None
+                if old_total and total and total < old_total:
+                    return False
+                if not old_total or not total or total == old_total:
+                    # No proven new print. For the restricted sell threshold all
+                    # possible latest prices must qualify, so keep the lower one.
+                    if price < recent[2]:
+                        self.last_regular_trades[symbol] = (generation, at, price, received,
+                                                            total if old_total else None)
+                    return False
+        self.last_regular_trades[symbol] = (generation, at, price, received, total)
+        return True
 
     def timed_depth(self, generation, symbols):
         with self.lock:
@@ -1036,7 +1066,7 @@ class SDKSession:
 
     @staticmethod
     def _short_trade_valid(trade, generation, proof, reference, now, max_age):
-        if not trade or len(trade) != 4 or trade[0] != generation or not proof:
+        if not trade or len(trade) not in (4, 5) or trade[0] != generation or not proof:
             return False
         witnessed = datetime.fromisoformat(proof)
         received = trade[3]
@@ -1449,9 +1479,11 @@ def remember_exit_book(books, raw, received):
     if source == previous:
         if not last['regular']:
             return
-        # A withdrawn side needs a strictly newer update before it can return.
+        # A withdrawal or two different prices at the same timestamp leave
+        # this side unordered. The other side may still be fully usable.
         for field in ('bid', 'ask'):
-            if last[field + '_shares'] <= 0 or Decimal(last[field]) <= 0:
+            if (last[field + '_shares'] <= 0 or Decimal(last[field]) <= 0
+                    or Decimal(book[field]) != Decimal(last[field])):
                 book[field], book[field + '_shares'] = '0', 0
     books[symbol] = book
 
@@ -1467,7 +1499,7 @@ def raw_trade(event, books, *, on_timestamp_rejection=None):
             remember_exit_book(books, raw, received)
         return None
     at = raw_quote_time(raw, received)
-    if at is None or number(raw.get('data_type', -1)) != 2:
+    if event.get('superseded_match') or at is None or number(raw.get('data_type', -1)) != 2:
         return None
     flags = quote_flags(raw)
     if flags is None or not regular_match(flags):
