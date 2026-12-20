@@ -16,7 +16,14 @@ def apply_control(state, event):
             order = s['orders'][logical]
             unit = s['units'][order['unit']]
             record['entry_revision'] = unit['opened']
-            if record['action'] == 'cancel' and order['purpose'] != 'ENTRY':
+            if record.get('manual_intervention'):
+                if (record['action'] != 'cancel' or record['ticket'] != order['unit']
+                        or order.get('external') or order['cancel_pending'] or order['terminal']):
+                    raise ValueError('原單已變更或待確認')
+                record['previous_since'] = order['since']
+                order.update(manual_cancel_id=key, cancel_pending=True, since=event['at'])
+            elif record['action'] == 'cancel' and order['purpose'] != 'ENTRY':
+                # Historical requests paired cancellation with an immediate handoff.
                 record['previous_intent'], record['previous_state'] = unit['intent'], unit['state']
                 record['previous_cancel_pending'] = order['cancel_pending']
                 order['cancel_pending'] = True
@@ -34,6 +41,11 @@ def apply_control(state, event):
         record = controls[key]
         record.update(status=event['status'], message=event.get('message', ''), updated_at=event['at'])
         logical = record.get('logical_order')
+        if logical and event['status'] == 'not_sent' and record.get('manual_intervention'):
+            order = s['orders'][logical]
+            if order.get('manual_cancel_id') == key:
+                order.update(cancel_pending=False, since=record['previous_since'])
+                order.pop('manual_cancel_id')
         if logical and event['status'] == 'not_sent' and 'previous_intent' in record:
             unit = s['units'][s['orders'][logical]['unit']]
             if unit.get('control_hold_id') == key:
@@ -48,3 +60,28 @@ def apply_control(state, event):
                 if unit['opened'] == record.get('entry_revision', unit['opened']) and unit['exit'] == logical and not order['terminal'] and not order['cancel_pending']:
                     unit['manual_take_profit'] = record['price']
     return s, []
+
+
+def finish_manual_cancel(state, order, at):
+    """Called only after terminal quantity and all executions agree, including recovery."""
+    key = order.pop('manual_cancel_id', None)
+    if not key:
+        return
+    control = state['order_controls'][key]
+    if order['terminal'] != 'CANCELLED':
+        control.update(status='ended_before_confirmation', updated_at=at,
+                       message='原單已了結，未執行停止監控')
+        return
+    unit = state['units'][order['unit']]
+    stop = (control['stop_monitoring'] and unit['opened'] > unit['closed']
+            and unit['exit'] in (None, control['logical_order']))
+    control.update(status='confirmed', updated_at=at, monitoring_stopped=stop,
+                   message='撤單已確認' + ('，已停止此部位自動出場' if stop else ''))
+    unit['last_intervention'] = dict(control_id=key, at=at, order=control['logical_order'],
+                                     stopped=stop)
+    if stop:
+        unit.update(intent='MANUAL', state='MANUAL_REVIEW', control_hold_id=key)
+    elif order['purpose'] == 'TP':
+        # A retained pre-cancel trade must not immediately recreate the same TP.
+        unit.pop('take_profit_trigger', None)
+        unit['take_profit_after'] = at

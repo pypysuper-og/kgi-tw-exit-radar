@@ -20,6 +20,8 @@ def observed_exit_phase(phase, observed, now, stale_seconds):
 
 def contract_for_day(contract, day, *, exit_only=False):
     day = str(day).replace('-', '')
+    if contract and contract.get('etf_basis') == 'pending':
+        return False
     return bool(contract and (re.sub(r'\D', '', contract.get('reference_date', ''))[:8] == day
                              or (exit_only and contract.get('snapshot_day') == day)))
 
@@ -27,7 +29,7 @@ def contract_for_day(contract, day, *, exit_only=False):
 def entry_options(body, contracts, market_price=None, *, day=None):
     symbol, side = body.get('symbol'), body.get('side')
     if symbol not in contracts or side not in ('LONG', 'SHORT'):
-        raise ValueError('請選擇清單內的股票與交易方向')
+        raise ValueError('請選擇清單內的商品與交易方向')
     contract = contracts[symbol]
     price_type, tif = body.get('price_type', 'LMT'), body.get('tif', 'ROD')
     if price_type not in PRICE_TYPES or tif not in TIME_IN_FORCE:
@@ -50,13 +52,13 @@ def entry_options(body, contracts, market_price=None, *, day=None):
     else:
         field = {'LimitUp': 'high', 'LimitDown': 'low', 'Reference': 'reference'}[price_type]
         price = decimal(str(contract.get(field, '0')))
-    if not lo <= price <= hi or align(price, True, day) != price:
+    if not lo <= price <= hi or align(price, True, day, symbol=symbol) != price:
         raise ValueError('委託價格須在當日漲跌停範圍內，並符合合法跳動檔位')
     result = dict(price=str(price), price_type=price_type, tif=tif, entry_cond=entry, exit_cond=exit_condition)
     if price_type == 'MKT':
         # The stop-space check uses the latest trade, separately from maximum notional.
         risk_price = decimal(str(market_price or contract.get('reference', '0')))
-        if not lo <= risk_price <= hi or align(risk_price, True, day) != risk_price:
+        if not lo <= risk_price <= hi or align(risk_price, True, day, symbol=symbol) != risk_price:
             raise ValueError('市價委託需有合法的行情參考價')
         result['risk_price'] = str(risk_price)
     return result

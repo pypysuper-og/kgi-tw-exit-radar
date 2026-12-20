@@ -8,39 +8,13 @@ import json
 from .trading_time import TZ
 
 from .workspace import Workspace
+from .working_orders import historical_order
 from .sdk_session import (contract_for_day, BoundaryError, raw_quote_time, raw_exit_market, quote_flags,
                           regular_match, match_volume, number)
 from .prices import align
 from .external_positions import classify_credit_fills, credit_entry_condition, credit_report_balances
 from .position_accounting import CREDIT_CONDITIONS, is_credit, position_key
 from .position_engine import short_sale_restriction, short_sale_wait
-
-
-def historical_order(row, day):
-    """Only proven terminal history is excluded from the current trading scope."""
-    if row.get('terminal') not in ('FILLED', 'CANCELLED', 'REJECTED'):
-        return False
-    if (row.get('send_state') == 'not_sent' and not row.get('broker_id')
-            and not row.get('executions')):
-        return True
-    dates = []
-    at = row.get('command', {}).get('at')
-    if at:
-        try:
-            timestamp = datetime.fromisoformat(at)
-            if timestamp.tzinfo is None:
-                return False
-            dates.append(timestamp.astimezone(TZ).date().isoformat())
-        except (TypeError, ValueError):
-            return False
-    for fill in row.get('executions', []):
-        value = str(fill.get('id', '')).split(':')[0]
-        if len(value) == 8 and value.isdigit():
-            try:
-                dates.append(datetime.strptime(value, '%Y%m%d').date().isoformat())
-            except ValueError:
-                return False
-    return bool(dates) and all(value < day for value in dates)
 
 
 class LiveWorkspace(Workspace):
@@ -125,7 +99,7 @@ class LiveWorkspace(Workspace):
 
         def checked_price(value):
             price = Decimal(str(value))
-            if not price.is_finite() or not low <= price <= high or align(price, True, self.clock.date()) != price:
+            if not price.is_finite() or not low <= price <= high or align(price, True, self.clock.date(), symbol=symbol) != price:
                 raise ValueError('本機撮合行情超出當日範圍或不符合跳動檔位')
             return str(price)
 

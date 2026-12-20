@@ -15,9 +15,9 @@ def protection(unit, config, day=None, *, contract=None, available=True):
     ticks = guard_ticks(config)
     long = unit['side'] == 'LONG'
     low, high = D(unit['low']), D(unit['high'])
-    _, stop = targets(average(unit), unit['side'], config, low, high, day)
+    _, stop = targets(average(unit), unit['side'], config, low, high, day, symbol=unit.get('symbol'))
     reference = contract or unit
-    guard = limit_guard(D(reference['low']), D(reference['high']), long, ticks, day) if available else None
+    guard = limit_guard(D(reference['low']), D(reference['high']), long, ticks, day, symbol=unit.get('symbol')) if available else None
     if guard is None:
         return dict(net_stop=str(stop), limit_guard=None, effective_stop=str(stop), ticks=ticks,
                     unavailable='無法以當日漲跌停計算設定檔數的保護價')

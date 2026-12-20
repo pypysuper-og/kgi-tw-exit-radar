@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .position_engine import initial, normalize_schedule
 from .order_options import contract_for_day
-from .prices import decimal, targets
+from .prices import preview_price, targets
 from .workspace import Workspace, csv_source
 from .market import SymbolPipelines
 from .recording import replay_source
@@ -64,13 +64,14 @@ LABELS = {
     '/api/unwatch': '移除股票並取消行情訂閱',
     '/api/query-reports': '讀取券商委託與成交回報',
     '/api/working-orders': '讀取帳戶在途委託',
-    '/api/order-control': '核對原單並提交手動操作',
+    '/api/order-control': '核對原單並提交撤單要求',
     '/api/quote-login': '啟用無證券帳號的行情模擬',
     '/api/watch': '訂閱股票原始行情',
     '/api/settings': '以新參數建立獨立交易帳本',
     '/api/schedule': '儲存目前帳本的進出場時間',
     '/api/exit-reprice': '儲存目前帳本的出場重掛秒數',
     '/api/open': '檢查商品、價格、數量與額度',
+    '/api/paper-etf': '新增離線模擬 ETF',
     '/api/paper-position': '以指定成交價建立本機模擬部位',
     '/api/reconcile': '核對原委託、成交與策略庫存',
     '/api/reconnect': '恢復連線並核對原委託',
@@ -116,11 +117,11 @@ class ApplicationService:
         self.workspace = None
         self.progress_at = time.monotonic()
         self.pipeline_stats = {}
-        self.broker = BrokerRuntime(self, sdk_factory=sdk_factory)
         self.resume_intent = resume_intent
         if startup_mode is not None and startup_mode not in WORKSPACES:
             raise ValueError('未知啟動模式')
         self.startup_mode = startup_mode
+        self.broker = BrokerRuntime(self, sdk_factory=sdk_factory)
         if startup_mode == 'hybrid':
             self.broker.session.read_only = True
         self.thread = threading.Thread(target=self._run, name='trading-engine-owner', daemon=False)
@@ -267,6 +268,8 @@ class ApplicationService:
 
     def _execute(self, op):
         path, payload = op['path'], deepcopy(op['payload'])
+        if path == '/api/paper-etf' and self.startup_mode != 'paper':
+            raise ValueError('新增模擬 ETF 僅限本機演練')
         if path == '/api/paper-position':
             if self.startup_mode != 'paper' or getattr(self.workspace, 'broker_execution', False):
                 raise ValueError('指定價建倉僅限本機模擬')
@@ -290,6 +293,8 @@ class ApplicationService:
         if (self.startup_mode == 'broker' and self.broker.monitor_disabled
                 and path not in ('/api/export', '/api/export-recording')):
             raise ValueError(self.broker.monitoring()['message'])
+        if path == '/api/cancel' and self.startup_mode != 'paper':
+            raise ValueError('券商模式只能使用已核對的在途原單撤單')
         if self.startup_mode == 'broker' and path == '/api/open' and not self.broker.monitoring()['active']:
             raise ValueError(self.broker.monitoring()['message'])
         if self.startup_mode in ACCOUNT_MODES and path in (
@@ -518,7 +523,7 @@ class ApplicationService:
         outcome, result, failure = 'failed', None, None
         try:
             if self.broker.session.read_only and op['path'] in (
-                    '/api/open', '/api/paper-position', '/api/cancel', '/api/order-control', '/api/manual-exit'):
+                    '/api/open', '/api/paper-position', '/api/paper-etf', '/api/cancel', '/api/order-control', '/api/manual-exit'):
                 self.broker.session._assert_writable()
             # SQLite and the reducer have one owner. No await may split a quantity reservation.
             broker_action = op['path'] in SDK_ROUTES or (
@@ -582,17 +587,17 @@ def preview_snapshot(state, body):
     if side not in ('LONG', 'SHORT') or symbol not in state.get('contracts', {}):
         raise ValueError('商品或方向不支援')
     contract = state['contracts'][symbol]
-    price = decimal(body['price'])
+    price = preview_price(body['price'], symbol)
     lots = body.get('lots', 1)
     if type(lots) is not int or lots <= 0:
         raise ValueError('張數須為正整數')
     estimate, shares, scale_in = projected_cost(state['units'], symbol, side, lots * 1000, price,
                                                credit=body.get('daytrade_type') == 'credit')
     day = state['clock'][:10]
-    tp, sl = targets(estimate, side, state['config'], Decimal(contract['low']), Decimal(contract['high']), day)
+    tp, sl = targets(estimate, side, state['config'], Decimal(contract['low']), Decimal(contract['high']), day, symbol=symbol)
     available = (state.get('broker', {}).get('quote_source') != 'live'
                  or contract_for_day(contract, day, exit_only=True))
-    rule = protection(dict(opened=1000, notional=str(estimate * 1000), side=side,
+    rule = protection(dict(opened=1000, notional=str(estimate * 1000), side=side, symbol=symbol,
                            low=contract['low'], high=contract['high']), state['config'], day,
                       available=available)
     return dict(tp=str(tp), sl=str(sl), low=contract['low'], high=contract['high'], protection=rule,

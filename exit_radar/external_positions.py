@@ -4,7 +4,7 @@ from decimal import Decimal as D
 import hashlib
 
 from .trading_time import stamp
-from .prices import decimal, targets
+from .prices import align, decimal, is_etf, product_for, targets
 from .position_accounting import average, entries, find_cycle, new_cycle, allocate_entry, allocate_close, is_credit, position_key
 
 
@@ -99,8 +99,13 @@ def adopt_fill(state, event):
     if type(qty) is not int or qty <= 0 or qty % 1000 or fill['side'] not in ('B', 'S'):
         raise ValueError('外部成交須為已確認的一般整股買賣')
     contract = state['contracts'].get(fill['symbol'])
-    if not contract or contract.get('product') != 'STOCK_COMMON' or not contract.get('daytrade'):
-        raise ValueError('外部成交商品尚未具備一般股票當沖參考資料')
+    if (not contract or not product_for(fill['symbol']) or contract.get('product') != product_for(fill['symbol'])
+            or not contract.get('daytrade')):
+        raise ValueError('外部成交商品尚未具備股票或 ETF 當沖參考資料')
+    if is_etf(fill['symbol']) and contract.get('etf_basis') not in ('verified', 'TSECreditInfo'):
+        raise ValueError('ETF 幣別或每張單位數待券商確認，暫停自動出場')
+    if is_etf(fill['symbol']) and align(price, True, now.date(), symbol=fill['symbol']) != price:
+        raise ValueError('外部成交價格不符合 ETF 跳動檔位')
     if not D(contract['low']) <= price <= D(contract['high']):
         raise ValueError('外部成交價格與當日參考資料不符')
     s, commands = deepcopy(state), []
@@ -190,7 +195,7 @@ def adopt_fill(state, event):
         order.update(qty=order['qty'] + left, filled=order['filled'] + left,
                      terminal_filled=order['filled'] + left)
         unit['tp'], unit['sl'] = map(str, targets(average(unit), side,
-                                                   s['config'], D(unit['low']), D(unit['high']), now.date()))
+                                                   s['config'], D(unit['low']), D(unit['high']), now.date(), symbol=fill['symbol']))
         from .position_engine import closing_intent
         timed_exit = closing_intent(now.time().replace(tzinfo=None), s['config'])
         if timed_exit and unit['intent'] != 'MANUAL':

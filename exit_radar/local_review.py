@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 import re
 
+from .recording import display_reports
+
 
 TAIPEI = timezone(timedelta(hours=8))
 MAX_ROW = 4 * 1024 * 1024
@@ -194,7 +196,12 @@ def project(row, base, triggers, orders, model):
     if topic == 'accepted_trade':
         if 'symbol' in payload and 'last' in payload:
             yield dict(base, at=at, kind='quote', **fields(payload, 'symbol', 'last'))
+    elif topic == 'control_result':
+        yield dict(base, at=at, kind='control_result',
+                   **fields(payload, 'control_id', 'status', 'message', 'monitoring_stopped'))
     elif topic in ('working_review', 'report_review'):
+        if topic == 'report_review':
+            payload = display_reports(payload)
         yield dict(base, at=at, kind=topic, orders=payload.get('orders', []),
                    **({k: payload[k] for k in ('fills', 'order_count', 'fill_count') if k in payload}
                       if topic == 'report_review' else {}))
@@ -211,7 +218,7 @@ def project(row, base, triggers, orders, model):
         if isinstance(units, dict):
             yield dict(base, at=at, kind='positions', units=[
                 dict(fields(u, 'symbol', 'side', 'opened', 'closed', 'notional', 'cost_basis',
-                            'state', 'tp', 'sl', 'closed_basis', 'external_closed', 'external_exit_value'), ticket=ticket)
+                            'state', 'tp', 'sl', 'closed_basis', 'external_closed', 'external_exit_value', 'sell_tax'), ticket=ticket)
                 for ticket, u in units.items() if isinstance(u, dict)])
     elif topic == 'command':
         kind = payload.get('kind')
@@ -228,7 +235,8 @@ def project(row, base, triggers, orders, model):
                     yield dict(base, at=evidence['trade_at'], kind='trigger', source='策略觸價',
                                **fields(payload, 'symbol', 'purpose'), **fields(evidence, 'reason', 'price'))
             yield dict(base, at=at, kind='send', source='程式指令', order=order, ticket=payload.get('unit'),
-                       **fields(payload, 'symbol', 'side', 'purpose', 'price', 'price_type', 'shares', 'tif'))
+                       **fields(payload, 'symbol', 'side', 'purpose', 'price', 'price_type', 'shares', 'tif',
+                                'exit_stage', 'paper_fill'))
         elif kind == 'CANCEL':
             yield dict(base, at=at, kind='cancel', source='程式指令',
                        **(orders.get(str(payload.get('order')), {}) | fields(payload, 'order', 'order_id', 'message')))
@@ -263,7 +271,8 @@ def project(row, base, triggers, orders, model):
             if isinstance(request, dict) and request.get('action') in ('cancel', 'reprice'):
                 yield dict(base, at=at, kind=request['action'], source='程式指令',
                            control_id=payload.get('control_id'), order=request.get('logical_order'),
-                           order_id=request.get('broker_id'), **fields(request, 'symbol', 'side', 'price'))
+                           order_id=request.get('broker_id'), **fields(request, 'symbol', 'side', 'price', 'origin',
+                           'manual_intervention', 'stop_monitoring', 'scope', 'ticket'))
         elif kind == 'ORDER_CONTROL_RESULT':
             yield dict(base, at=at, kind='control_result', **fields(payload, 'control_id', 'status', 'message'))
 

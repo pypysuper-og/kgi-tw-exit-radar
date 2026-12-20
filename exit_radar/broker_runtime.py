@@ -11,15 +11,18 @@ import traceback
 from uuid import uuid4
 
 from .trading_time import TZ
-from .sdk_session import (SDKSession, raw_trade, raw_exit_market, BoundaryError, ControlNotSent,
+from .market_clock import MarketClock
+from .sdk_session import (SDKSession, raw_trade, raw_exit_market, raw_quote_time, quote_flags,
+                          regular_match, match_volume, BoundaryError, ControlNotSent,
                           MarketExitDeferred, ShortSaleDeferred, TimedExitDeferred, contract_for_day)
 from .position_engine import action_blocked, normalize_schedule, short_sale_restriction, short_sale_wait
 from .external_positions import credit_entry_condition
 from .position_accounting import CREDIT_CONDITIONS, is_credit, position_key
 from .live_workspace import LiveWorkspace, BrokerWorkspace, SimulatedExitWorkspace
 from .workspace import Workspace
+from .recording import display_reports
 from .market import retry_delay, SymbolPipelines
-from .working_orders import opposite_in_flight
+from .working_orders import OPEN_CONTROLS, cancellation_plan, opposite_in_flight, working_rows
 
 
 ROUTES = {'/api/login', '/api/select-account', '/api/logout', '/api/mode', '/api/watch', '/api/settings',
@@ -46,11 +49,13 @@ class BrokerRuntime:
     def __init__(self, service, *, sdk_factory=None):
         self.service = service
         self.session = SDKSession(sdk_factory=sdk_factory, on_progress=self._record_session,
-                                  diagnostic_runtime=service.runtime)
+                                  diagnostic_runtime=service.runtime, should_stop=service.stop_requested.is_set)
+        self.session.paper_trading = service.startup_mode == 'paper'
         self.contracts = {}
         self.books = {}
         self.task = None
         self.feed_task = None
+        self.clock_task = None
         self.recovery_due = None
         self.attempt = 0
         self.reports_at = 0
@@ -218,6 +223,19 @@ class BrokerRuntime:
     def work(self):
         return self.service.workspace
 
+    def _start_market_clock(self):
+        if (self.stopping or self.service.startup_mode not in WORKSPACES
+                or self.session.sdk_factory is not None or self.clock_task is not None):
+            return
+        self.session.market_clock = MarketClock()
+        self.clock_task = asyncio.create_task(self.session.market_clock.run())
+
+    async def _stop_market_clock(self):
+        if self.clock_task is not None:
+            self.clock_task.cancel()
+            await asyncio.gather(self.clock_task, return_exceptions=True)
+            self.clock_task = self.session.market_clock = None
+
     def restore_book(self):
         if not self.pointer.exists():
             return None
@@ -227,7 +245,7 @@ class BrokerRuntime:
             raise ValueError('即時行情帳本識別不符')
         if self.service.startup_mode != mode:
             return None
-        return WORKSPACES[mode](self.root / 'books' / key, resume=True)
+        return WORKSPACES[mode](self.root / 'books' / key, resume=True, awaiting_login=True)
 
     def public(self):
         result = self.session.public()
@@ -266,13 +284,16 @@ class BrokerRuntime:
             last_reject = receipt.get('last_reject_at')
             repeated = receipt.get('consecutive_rejections', 0) >= 2
             recent = last_reject and 0 <= (work.clock - datetime.fromisoformat(last_reject)).total_seconds() <= QUOTE_WARNING_SECONDS
+            skew_at = receipt.get('clock_warning_at')
+            skew = (max(receipt.get('trade_skew', 0), receipt.get('depth_skew', 0)) >= 2
+                    and skew_at and 0 <= (work.clock - datetime.fromisoformat(skew_at)).total_seconds() <= QUOTE_WARNING_SECONDS)
             subscribed = symbol in confirmed or bool(receipt.get('last_packet_at'))
             symbols[symbol] = dict(
                 subscription='confirmed' if subscribed else 'unconfirmed',
                 last_packet_at=receipt.get('last_packet_at'),
                 last_reject_at=last_reject, rejection=receipt.get('rejection'),
                 consecutive_rejections=receipt.get('consecutive_rejections', 0),
-                timestamp_warning=bool(repeated and recent))
+                timestamp_warning=bool(repeated and recent), clock_warning=bool(skew))
         if owns_feed:
             has_evidence = logged_in or any(row['subscription'] == 'confirmed' for row in symbols.values())
             connection = 'connected' if has_evidence else 'pending'
@@ -349,7 +370,7 @@ class BrokerRuntime:
         book_root = self.root / 'books' / key
         new_book = config is not None or not (book_root / 'current.json').exists()
         work = self.work if same_book else factory(book_root, reference_data=selected, resume=True,
-                                                  new=config is not None, config=config,
+                                                  new=config is not None, config=config, market_now=session.market_now,
                                                   recording_context=context if new_book else None)
         if not same_book:
             self._replace(work, key, mode)
@@ -379,6 +400,7 @@ class BrokerRuntime:
         if not self.work.live:
             return
         self.monitor_step = 'reference'
+        self.work.clock = max(self.work.clock, self.session.market_now())
         symbols = set(self.session.watch) | {u['symbol'] for u in self.work.state['units'].values()}
         self.work.contracts = {s: self.contracts[s] for s in symbols if s in self.contracts}
         self.work.recorder.emit('reference_data', dict(at=self.work.clock.isoformat(), contracts=self.work.contracts))
@@ -390,6 +412,57 @@ class BrokerRuntime:
         self.work._drain()
         self.needs_reconcile = True
         self.reports_at = 0
+
+    def _working_snapshot(self, work, view):
+        if isinstance(work, BrokerWorkspace) and self._owns_live_feed(work, view['generation']):
+            return dict(view, orders=working_rows(work.state, work.venue, work.run_id, view))
+        return dict(view, orders=[dict(r, origin='unverified', can_cancel=False, can_stop=False) for r in view['orders']])
+
+    async def _manual_cancel(self, payload):
+        session, work = self.session, self.work
+        if self.monitor_disabled:
+            raise ValueError('自動交易已停用，請先重新確認帳號與帳務')
+        if self.service.startup_mode != 'broker' or not isinstance(work, BrokerWorkspace) or work.simulate_exits:
+            raise ValueError('本機模擬不能向券商撤單')
+        if payload.get('action') != 'cancel':
+            raise ValueError('在途委託只提供撤單，不能改價')
+        generation = session.generation
+        if payload.get('account_key') != session.account_key or payload.get('generation') != generation:
+            raise ValueError('券商帳號或連線已變更，請更新在途委託')
+        view = await session.call('working_orders')
+        if (not self._owns_live_feed(work, generation) or view['account_key'] != session.account_key
+                or view['generation'] != generation or view['environment'] != session.environment):
+            raise ValueError('帳本或連線已變更，沒有送出撤單')
+        self.working_view = self._working_snapshot(work, view)
+        plan = cancellation_plan(payload, work.run_id, self.working_view['orders'])
+        results = []
+        for index, (row, request) in enumerate(plan):
+            if self.service.stop_requested.is_set() or not self._owns_live_feed(work, generation):
+                break
+            key = f"{self.service.active_id}:{index}"
+            if key in work.state.get('order_controls', {}):
+                raise ValueError('這次撤單已有紀錄，請重新查詢結果')
+            request.update(account_key=session.account_key, generation=generation)
+            work._send('ORDER_CONTROL_REQUEST', control_id=key, request=request)
+            try:
+                # The SDK owner checks the original revision again just before each call.
+                await session.call('control_order', dict(action='cancel', account_key=session.account_key,
+                                   generation=generation, broker_id=row['broker_id'], revision=row['revision']))
+                status, note = 'submitted', '要求已送出，等待券商撤單及成交回報'
+            except ControlNotSent:
+                status, note = 'not_sent', '原單或連線已變更，沒有送出撤單'
+            except Exception:
+                status, note = 'unknown', '撤單結果未明，持續查詢，不重新送出'
+            work._send('ORDER_CONTROL_RESULT', control_id=key, status=status, message=note)
+            work._log('ORDER_CONTROL', note, control_id=key, action='cancel', symbol=row['symbol'],
+                      broker_id=row['broker_id'], unit=request['ticket'])
+            results.append(dict(broker_id=row['broker_id'], status=status))
+            self.reports_at = 0
+            if status == 'unknown':
+                break
+        work._save()
+        self.working_view = self._working_snapshot(work, view)
+        return dict(results=results, total=len(plan))
 
     async def handle(self, path, payload):
         session = self.session
@@ -412,48 +485,13 @@ class BrokerRuntime:
             working = await session.call('working_orders')
             if owner != (session.account_key, session.generation):
                 raise ValueError('券商帳號或連線已變更，請重新查詢在途委託')
-            self.working_view = working
+            self.working_view = self._working_snapshot(work, working)
             if self.work is work and self._matches_account(work):
-                work.record_review_view('working_review', working)
+                work.record_review_view('working_review', self.working_view)
             self._settle_controls()
             return dict(ok=True)
         if path == '/api/order-control':
-            if self.monitor_disabled:
-                raise ValueError('自動交易已停用；請先重新確認帳號與帳務')
-            if self.service.startup_mode != 'broker' or not isinstance(self.work, BrokerWorkspace):
-                raise ValueError('本機模擬不能向券商改價或撤單')
-            work, generation = self.work, session.generation
-            control_id = self.service.active_id
-            if control_id in work.state.get('order_controls', {}):
-                return dict(ok=True, status=work.state['order_controls'][control_id]['status'])
-            pending = [c for c in work.state.get('order_controls', {}).values()
-                       if c['broker_id'] == payload.get('broker_id') and c['status'] in ('pending', 'submitted', 'unknown')]
-            if any(c['action'] == 'cancel' for c in pending) or (pending and payload.get('action') == 'reprice'):
-                raise ValueError('原單操作仍待回報確認，不能重新送出相同操作')
-            observed = await session.call('inspect_control', payload)
-            if self.work is not work or session.generation != generation:
-                raise ValueError('帳本或連線已變更，沒有送出操作')
-            logical = next((key for key, row in work.venue.items()
-                            if row['broker_id'] == payload['broker_id'] and not row.get('external')), None)
-            if logical and work.state['orders'][logical]['purpose'] != 'ENTRY' and payload['action'] == 'cancel' and payload.get('manual_takeover') is not True:
-                raise ValueError('撤銷自動出場單會改為人工接手，請先確認影響')
-            request = {k: payload[k] for k in ('broker_id', 'action', 'account_key', 'generation')}
-            request.update(day=observed['day'], logical_order=logical, symbol=observed['symbol'])
-            if payload['action'] == 'reprice':
-                request['price'] = str(payload['price'])
-            work._send('ORDER_CONTROL_REQUEST', control_id=control_id, request=request)
-            try:
-                await session.call('control_order', payload)
-                work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='submitted', message='要求已交付；等待券商回報確認')
-            except ControlNotSent:
-                work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='not_sent', message='狀態已變更，未送出操作')
-                raise
-            except Exception:
-                work._send('ORDER_CONTROL_RESULT', control_id=control_id, status='unknown', message='操作結果未明；持續查詢，不重新送出')
-                raise
-            work._log('ORDER_CONTROL', '手動委託操作已送出，等待回報', action=payload['action'], broker_id=payload['broker_id'])
-            self.reports_at = 0
-            return dict(ok=True, status='submitted')
+            return await self._manual_cancel(payload)
         if path == '/api/select-mode':
             mode = payload.get('mode')
             if mode not in WORKSPACES or self.service.startup_mode not in (None, mode):
@@ -463,6 +501,7 @@ class BrokerRuntime:
             if mode == 'hybrid':
                 session.read_only = True
             self.service.startup_mode = mode
+            session.paper_trading = mode == 'paper'
             restored = self.restore_book()
             if restored and restored.runtime != self.work.runtime:
                 self._replace(restored, restored.runtime.name, mode)
@@ -474,7 +513,21 @@ class BrokerRuntime:
                 raise ValueError('真實部位・模擬出場請登入正式證券帳號')
             if isinstance(self.work, BrokerWorkspace) and self.has_custody() and session.intent:
                 raise ValueError('已有實單帳本正在恢復，請保留目前連線')
-            result = await session.call('login', payload, limit=90)
+            self._start_market_clock()
+            try:
+                result = await session.call('login', payload, limit=90)
+                # The first probe runs concurrently with login. A missing time
+                # service must never prevent a successful broker login.
+                if self.clock_task is not None:
+                    try:
+                        async with asyncio.timeout(2.2):
+                            await session.market_clock.first_check.wait()
+                    except TimeoutError:
+                        pass
+            except BaseException:
+                if session.status in ('logged_out', 'login_failed') or not session.intent:
+                    await self._stop_market_clock()
+                raise
             if not session.accounts and self.service.startup_mode == 'paper':
                 try:
                     await self.handle('/api/quote-login', {})
@@ -503,9 +556,9 @@ class BrokerRuntime:
             ready = await self._attach_monitoring()
             return dict(ok=True, monitoring_ready=ready, monitoring=self.monitoring())
         if path == '/api/watch':
-            symbol = str(payload.get('symbol', '')).strip()
+            symbol = str(payload.get('symbol', '')).strip().upper()
             if symbol not in self.contracts:
-                raise ValueError('查無這個一般股票代號，請從券商商品清單確認後再新增')
+                raise ValueError('查無支援的股票或新臺幣 ETF，請確認券商提供的商品與價格範圍')
             if symbol in session.watch:
                 return dict(ok=True, symbol=symbol)
             await session.call('subscribe', [symbol])
@@ -515,7 +568,7 @@ class BrokerRuntime:
             self.work._save()
             return dict(ok=True, symbol=symbol)
         if path == '/api/unwatch':
-            symbol = str(payload.get('symbol', '')).strip()
+            symbol = str(payload.get('symbol', '')).strip().upper()
             for unit in self.work.state['units'].values():
                 if unit['symbol'] != symbol:
                     continue
@@ -577,7 +630,10 @@ class BrokerRuntime:
             self.recovery_due = None
             if self.work.live:
                 self._disconnect('已要求登出，停止行情與監控', retry=False)
-            return await session.call('logout')
+            try:
+                return await session.call('logout')
+            finally:
+                await self._stop_market_clock()
 
     def _disconnect(self, message, *, retry=True):
         session = self.session
@@ -617,9 +673,10 @@ class BrokerRuntime:
                 self.report_error = '券商回報更新失敗，保留最近一次讀取資料'
             raise
         if owner == (session.account_key, session.generation) and session.status == 'connected':
-            self.report_view = dict(view, generation=owner[1])
+            snapshot = dict(view, generation=owner[1])
+            self.report_view = display_reports(snapshot)
             if self.work is work and self._matches_account(work):
-                work.record_review_view('report_review', self.report_view)
+                work.record_review_view('report_review', snapshot)
             self.report_error = ''
 
     async def _reports(self):
@@ -687,14 +744,14 @@ class BrokerRuntime:
             working = await session.call('working_orders', reports)
             if self.work is not work or session.generation != generation:
                 return
-            self.working_view = working
+            self.working_view = self._working_snapshot(work, working)
             prices = {row['broker_id']: row['price'] for row in working['orders']
                       if row['day'] == working['day'] and not row['terminal'] and not row.get('issue') and row['price']}
             work.reports_working_prices = {
                 key: row_price for key, row in work.active_venue().items()
                 if key in work.reports_working and (row_price := prices.get(row['broker_id']))
             }
-            work.record_review_view('working_review', working)
+            work.record_review_view('working_review', self.working_view)
             observed = (reports, working['orders'])
             if observed != self.report_observed:
                 self.report_observed = observed
@@ -728,7 +785,9 @@ class BrokerRuntime:
             # contract cannot block a completed close, or another live position.
             for symbol in {s for book in (expected, credit_expected) for s, qty in book.items() if qty}:
                 if symbol not in holds and not contract_for_day(work.contracts.get(symbol), day, exit_only=True):
-                    holds[symbol] = '等待可驗證的當日商品資料'
+                    holds[symbol] = ('ETF 幣別或每張單位數待券商確認，暫停自動出場'
+                                     if work.contracts.get(symbol, {}).get('etf_basis') == 'pending'
+                                     else '等待可驗證的當日商品資料')
             if state['frozen'] or self.needs_reconcile or holds != state.get('symbol_holds', {}):
                 work.reconcile(holds)
                 self.needs_reconcile = work.state['frozen']
@@ -760,7 +819,10 @@ class BrokerRuntime:
             return
         by_id = {r['broker_id']: r for r in view['orders']}
         for key, control in list(work.state.get('order_controls', {}).items()):
-            if control['status'] not in ('pending', 'submitted', 'unknown') or control['day'] != view['day']:
+            # Owned cancels settle in the position engine after the fill watermark.
+            if control.get('manual_intervention'):
+                continue
+            if control['status'] not in OPEN_CONTROLS or control['day'] != view['day']:
                 continue
             row = by_id.get(control['broker_id'])
             if not row or row['symbol'] != control['symbol'] or control['symbol'] in view.get('symbol_issues', {}):
@@ -785,7 +847,8 @@ class BrokerRuntime:
         if not isinstance(work, BrokerWorkspace) or not self.working_view:
             return
         needed = {source for u in work.state['units'].values()
-                  if u['intent'] in ('STOP', 'FORCE', 'EXTREME', 'CLOSING', 'MANUAL') or u.get('external_closed', 0)
+                  if u['intent'] in ('STOP', 'FORCE', 'EXTREME', 'CLOSING')
+                  or u['intent'] == 'MANUAL' and not u.get('control_hold_id') or u.get('external_closed', 0)
                   for source in u.get('source_orders', [u['source_order']] if u.get('source_order') else [])}
         for row in self.working_view['orders']:
             if self.service.stop_requested.is_set():
@@ -793,7 +856,10 @@ class BrokerRuntime:
             if row['broker_id'] not in needed or not row['can_cancel']:
                 continue
             control_id = 'auto-entry-cancel-' + self.working_view['day'] + '-' + row['broker_id']
-            if control_id in work.state.get('order_controls', {}):
+            controls = work.state.get('order_controls', {})
+            if control_id in controls or any(
+                    c.get('day') == row['day'] and c.get('broker_id') == row['broker_id']
+                    and c.get('action') == 'cancel' and c['status'] in OPEN_CONTROLS for c in controls.values()):
                 continue  # Crash or uncertain outcome never replays the cancellation effect.
             generation = session.generation
             payload = dict(action='cancel', broker_id=row['broker_id'], revision=row['revision'],
@@ -881,7 +947,7 @@ class BrokerRuntime:
                 return
             if not result['ok']:
                 if result.get('retained'):
-                    work.clock = max(work.clock, datetime.now(TZ))
+                    work.clock = max(work.clock, self.session.market_now())
                     work.mark_dispatch('cancel', key, 'retired')
                     row['cancel_sent'] = False
                     work._send('TIMED_CANCEL_RETAINED', order=key, same_price=result['same_price'])
@@ -912,13 +978,13 @@ class BrokerRuntime:
             try:
                 result = await self.session.call('create', *args)
             except ShortSaleDeferred as error:
-                work.clock = max(work.clock, datetime.now(TZ))
+                work.clock = max(work.clock, self.session.market_now())
                 work._send('SHORT_SALE_LIMIT', symbol=symbol, reference=error.reference, renew=True)
                 work.withdraw_local(key, str(error))
                 work._drain()
                 return
             except TimedExitDeferred as error:
-                work.clock = max(work.clock, datetime.now(TZ))
+                work.clock = max(work.clock, self.session.market_now())
                 work.withdraw_local(key, str(error))
                 work._drain()
                 return
@@ -960,6 +1026,27 @@ class BrokerRuntime:
             result[symbol] = result.get(symbol, 0) + (unit['opened'] - unit['closed']) * (1 if unit['side'] == 'LONG' else -1)
         return result
 
+    @staticmethod
+    def _check_packet_clock(clock, event, receipt):
+        """Observe timing without granting permission to use a quote or enter an order."""
+        raw = event['raw']
+        kind = raw.get('data_type')
+        flags = quote_flags(raw)
+        if (kind not in (1, 2) or not flags or not regular_match(flags)
+                or kind == 2 and not match_volume(raw)):
+            return
+        received = datetime.fromisoformat(event['received_at'])
+        at = raw_quote_time(raw, received)
+        if at is None:
+            return
+        age = (received - at).total_seconds()
+        key = 'depth_skew' if kind == 1 else 'trade_skew'
+        receipt[key] = 0 if 0 <= age <= 6 else receipt.get(key, 0) + 1
+        if receipt[key] == 2:
+            clock.request_check()
+        if receipt[key] >= 2:
+            receipt['clock_warning_at'] = event['received_at']
+
     async def _accept_quote(self, event):
         work, session = self.work, self.session
         if (not self._owns_live_feed(work, event['generation'])
@@ -973,6 +1060,8 @@ class BrokerRuntime:
             if receipt is None or receipt['generation'] != event['generation']:
                 receipt = self.quote_receipts[symbol] = dict(generation=event['generation'])
             receipt['last_packet_at'] = event['received_at']
+            if session.market_clock is not None:
+                self._check_packet_clock(session.market_clock, event, receipt)
 
         def note_timestamp_rejection(reason):
             receipt.update(last_reject_at=event['received_at'], rejection=reason,
@@ -1007,8 +1096,10 @@ class BrokerRuntime:
                 session, work = self.session, self.work
                 if session.status != 'unresponsive':
                     self.service.progress_at = time.monotonic()
-                if work.live:
-                    work.clock = max(work.clock, datetime.now(TZ))
+                if session.market_clock is not None:
+                    session.market_clock.check_resume()
+                if work.live and self._owns_live_feed(work, session.generation):
+                    work.clock = max(work.clock, session.market_now())
                 for _ in range(256):
                     try:
                         event = session.events.get_nowait()
@@ -1088,6 +1179,7 @@ class BrokerRuntime:
                 if self.recovery_due and not self.monitor_disabled and time.time() >= self.recovery_due and not self.service.active_id:
                     self.recovery_due = None
                     if session.intent:
+                        self._start_market_clock()
                         self.contracts = await session.call('recover', limit=90)
                         if (self.work is work and self._matches_account(work) and not self.service.active_id
                                 and session.status in ('connected', 'quote_only')):
@@ -1130,4 +1222,5 @@ class BrokerRuntime:
             if self.session.api is not None:
                 await self.session.call('logout')
         finally:
+            await self._stop_market_clock()
             self.session.close_executor()

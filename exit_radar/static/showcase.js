@@ -6,38 +6,38 @@
 })(typeof window==='undefined'?globalThis:window,()=>{
   'use strict';
   const duration=90,departureDuration=1.8;
-  const priceReference=Object.freeze({date:'2026-11-06',source:'精誠資訊盤後值大排行',url:'https://fdc.syspower.com.tw/rankservlet?QDataItem=&kind=G7'});
+  const priceReference=Object.freeze({source:'虛構商品與合成行情'});
   const positions=Object.freeze([
-    {id:'showcase-2330',symbol:'2330',name:'台積電',side:'LONG',lots:2,cost:2135,tick:5,enter:3,exit:18,target:2.4,animal:'cat'},
-    {id:'showcase-2317',symbol:'2317',name:'鴻海',side:'LONG',lots:3,cost:224.5,tick:.5,enter:8,exit:32,target:-1.5,animal:'rabbit'},
-    {id:'showcase-2454',symbol:'2454',name:'聯發科',side:'SHORT',lots:1,cost:3390,tick:5,enter:13,exit:42,target:2.1,animal:'fox'},
-    {id:'showcase-2308',symbol:'2308',name:'台達電',side:'LONG',lots:2,cost:1055,tick:5,enter:23,exit:56,target:1.7,animal:'dog'},
-    {id:'showcase-2330-2',symbol:'2330',name:'台積電',side:'LONG',lots:1,cost:2180,tick:5,enter:27,exit:66,target:-1.3,animal:'cat'},
-    {id:'showcase-2881',symbol:'2881',name:'富邦金',side:'SHORT',lots:4,cost:148,tick:.5,enter:37,exit:75,target:-1.2,animal:'elephant'},
-    {id:'showcase-2382',symbol:'2382',name:'廣達',side:'LONG',lots:2,cost:290.5,tick:.5,enter:47,exit:81,target:2.6,animal:'pig'},
-    {id:'showcase-2317-2',symbol:'2317',name:'鴻海',side:'LONG',lots:2,cost:222,tick:.5,enter:52,exit:71,target:1.8,animal:'rabbit'},
-    {id:'showcase-2454-2',symbol:'2454',name:'聯發科',side:'SHORT',lots:1,cost:3330,tick:5,enter:61,exit:86,target:1.2,animal:'fox'}
+    {id:'showcase-DEMO-01',symbol:'DEMO-01',name:'模擬甲',side:'LONG',lots:2,cost:100,tick:.5,enter:3,exit:18,target:2.4,animal:'cat'},
+    {id:'showcase-DEMO-02',symbol:'DEMO-02',name:'模擬乙',side:'LONG',lots:3,cost:62,tick:.05,enter:8,exit:32,target:-1.5,animal:'rabbit'},
+    {id:'showcase-DEMO-03',symbol:'DEMO-03',name:'模擬丙',side:'SHORT',lots:1,cost:180,tick:.5,enter:13,exit:42,target:2.1,animal:'fox'},
+    {id:'showcase-DEMO-04',symbol:'DEMO-04',name:'模擬丁',side:'LONG',lots:2,cost:90,tick:.05,enter:23,exit:56,target:1.7,animal:'dog'},
+    {id:'showcase-DEMO-01-2',symbol:'DEMO-01',name:'模擬甲',side:'LONG',lots:1,cost:105,tick:.5,enter:27,exit:66,target:-1.3,animal:'cat'},
+    {id:'showcase-DEMO-05',symbol:'DEMO-05',name:'模擬戊',side:'SHORT',lots:4,cost:42,tick:.05,enter:37,exit:75,target:-1.2,animal:'elephant'},
+    {id:'showcase-DEMO-06',symbol:'DEMO-06',name:'模擬己',side:'LONG',lots:2,cost:88,tick:.05,enter:47,exit:81,target:2.6,animal:'pig'},
+    {id:'showcase-DEMO-02-2',symbol:'DEMO-02',name:'模擬乙',side:'LONG',lots:2,cost:61,tick:.05,enter:52,exit:71,target:1.8,animal:'rabbit'},
+    {id:'showcase-DEMO-03-2',symbol:'DEMO-03',name:'模擬丙',side:'SHORT',lots:1,cost:177,tick:.5,enter:61,exit:86,target:1.2,animal:'fox'}
   ].map(Object.freeze));
   const narration=[
-    [0,'01 / 成交回報','先有成交，才有部位。','第一筆示意成交即將進來。收到成交回報後，股票、方向與股數才會出現在泡泡裡。'],
-    [3,'01 / 成交回報','第一筆成交，長出第一顆泡泡。','台積電的示意買進成交已確認，兩張部位進入監控。接下來，其他股票也會陸續加入。'],
-    [8,'01 / 成交回報','鴻海也進場了。','兩顆泡泡各自顯示股票、張數、現價與損益試算。'],
-    [13,'01 / 成交回報','多單、空單同時監控。','聯發科示意空單加入。空單在價格低於進場價時出現正的價差損益。'],
-    [18,'02 / 出入場交錯','台積電停利，第一顆泡泡離場。','出場回報確認後，泡泡淡出，損益從未實現轉入已實現。'],
-    [23,'02 / 出入場交錯','台達電接著進場。','新泡泡加入監控，其餘持有部位繼續跟著行情變動。'],
-    [27,'02 / 出入場交錯','台積電開始新一輪。','這次買進一張，損益從新的成交價開始計算。上一輪停利仍留在出場摘要。'],
-    [32,'02 / 出入場交錯','鴻海停損出場。','泡泡淡出，下方出場摘要保留這筆虧損試算。'],
-    [37,'02 / 出入場交錯','富邦金空單加入。','各部位隨自己的行情更新。獲利時泡泡放大，虧損時泡泡縮小。'],
-    [42,'02 / 出入場交錯','聯發科買回停利。','空單以買回成交出場，這筆試算損益轉入已實現。'],
-    [47,'02 / 出入場交錯','廣達成交進場。','新進場和已出場的試算紀錄可以同時看到。'],
-    [52,'02 / 出入場交錯','鴻海再次進場。','這一輪買進兩張，泡泡顯示新部位的現價與損益。'],
-    [56,'02 / 出入場交錯','台達電停利出場。','下方顯示最近三筆出場，上方持續累計整段展示的已實現損益。'],
-    [61,'02 / 出入場交錯','聯發科再開一筆空單。','最後一筆示意進場成交，場上部位接著陸續收尾。'],
-    [66,'03 / 完成出場','台積電第二輪停損。','同一檔股票的兩輪部位各自結算，這次虧損也會反映在已實現損益。'],
-    [71,'03 / 完成出場','鴻海第二輪停利。','新的出場成交更新筆數與損益，其他泡泡仍持續監控。'],
-    [75,'03 / 完成出場','富邦金買回停損。','示意出場回報確認後，廣達與聯發科仍在場上。'],
-    [81,'03 / 完成出場','廣達停利，剩下最後一筆。','聯發科空單仍在監控，等待買回成交回報。'],
-    [86,'03 / 完成出場','聯發科買回，所有部位完成出場。','最後一顆泡泡淡出，成交筆數與累計損益留在畫面上。'],
+    [0,'01 / 成交回報','先有成交，才有部位。','第一筆示意成交即將進來。收到成交回報後，股票、方向與股數才會顯示在監控畫面上。'],
+    [3,'01 / 成交回報','第一筆成交，開始監控部位。','模擬甲的示意買進成交已確認，兩張部位進入監控。接下來，其他股票也會陸續加入。'],
+    [8,'01 / 成交回報','模擬乙也進場了。','兩筆部位各自顯示商品、張數、現價與損益試算。'],
+    [13,'01 / 成交回報','多單、空單同時監控。','模擬丙示意空單加入。空單在價格低於進場價時出現正的價差損益。'],
+    [18,'02 / 出入場交錯','模擬甲停利，第一筆部位結案。','收到出場成交回報後，損益從未實現轉入已實現。'],
+    [23,'02 / 出入場交錯','模擬丁接著進場。','新部位加入監控，其餘持有部位繼續跟著行情變動。'],
+    [27,'02 / 出入場交錯','模擬甲開始新一輪。','這次買進一張，損益從新的成交價開始計算。上一輪停利仍留在出場摘要。'],
+    [32,'02 / 出入場交錯','模擬乙停損出場。','這筆部位已結案，出場摘要保留虧損試算。'],
+    [37,'02 / 出入場交錯','模擬戊空單加入。','各部位隨自己的行情更新。獲利時圖示放大，虧損時縮小。'],
+    [42,'02 / 出入場交錯','模擬丙買回停利。','空單以買回成交出場，這筆試算損益轉入已實現。'],
+    [47,'02 / 出入場交錯','模擬己成交進場。','新進場和已出場的試算紀錄可以同時看到。'],
+    [52,'02 / 出入場交錯','模擬乙再次進場。','這一輪買進兩張，畫面顯示新部位的現價與損益。'],
+    [56,'02 / 出入場交錯','模擬丁停利出場。','下方顯示最近三筆出場，上方持續累計整段展示的已實現損益。'],
+    [61,'02 / 出入場交錯','模擬丙再開一筆空單。','最後一筆示意進場成交，場上部位接著陸續收尾。'],
+    [66,'03 / 完成出場','模擬甲第二輪停損。','同一檔股票的兩輪部位各自結算，這次虧損也會反映在已實現損益。'],
+    [71,'03 / 完成出場','模擬乙第二輪停利。','新的出場成交更新筆數與損益，其他部位仍持續監控。'],
+    [75,'03 / 完成出場','模擬戊買回停損。','示意出場回報確認後，模擬己與模擬丙仍在場上。'],
+    [81,'03 / 完成出場','模擬己停利，剩下最後一筆。','模擬丙空單仍在監控，等待買回成交回報。'],
+    [86,'03 / 完成出場','模擬丙買回，所有部位完成出場。','最後一筆部位結案，成交筆數與累計損益留在畫面上。'],
     [90,'放映完成','從進場、行情變化到出場，完整走完一輪。','這段放映全部使用合成資料。你可以重新播放，或返回原本的工作台。']
   ];
   const events=positions.flatMap(p=>[
@@ -195,7 +195,7 @@
     });
     doc.addEventListener('visibilitychange',()=>{if(doc.hidden)pause()});
     win.addEventListener('pagehide',()=>{pause();win.cancelAnimationFrame(frame)});
-    write($('showcase-price-reference'),'起始價參考 '+priceReference.date.replaceAll('-','/')+' 收盤；後續為合成行情');
+    write($('showcase-price-reference'),'虛構商品與合成行情，僅供示範');
     $('showcase-price-reference').title=priceReference.source;
     render(true);
     return Object.freeze({setActive(active){if(!active)pause();else win.Aquarium.schedule($('showcase-aquarium'))}});

@@ -1,4 +1,5 @@
-"""Price grid for supported TWSE and TPEx ordinary stocks by trading date."""
+"""TWSE / TPEx price grids and estimated sell tax for TWD board lots."""
+import re
 from datetime import date, datetime
 from decimal import Decimal as D, ROUND_CEILING, ROUND_FLOOR
 
@@ -8,6 +9,30 @@ BANDS = tuple((D(upper), D(tick)) for upper, tick in (
     ('500', '0.5'), ('1000', '1'), ('Infinity', '5'),
 ))
 UNIFIED_DOLLAR_TICK = date(2027, 7, 5).isoformat()
+ETF_BANDS = ((D('50'), D('.01')), (D('Infinity'), D('.05')))
+# Keep leading zeroes. Foreign-currency listings and ETNs have other lot/price rules.
+ETF_CODE = re.compile(r'00(?:[5-9][0-9]{1,2}|[4-9][0-9]{2}[0-9ABDLRTU])')
+
+
+def is_etf(symbol):
+    return bool(symbol and ETF_CODE.fullmatch(symbol))
+
+
+def product_for(symbol):
+    if is_etf(symbol):
+        return 'ETF'
+    if re.fullmatch(r'[1-9][0-9]{3}', symbol):
+        return 'STOCK_COMMON'
+    return None
+
+
+def sell_tax(config, symbol, day):
+    if not is_etf(symbol):
+        return D(config['tax'])
+    # Passive bond ETF exemption, keyed to the ledger date for historical playback.
+    if symbol.endswith('B') and '2017-01-01' <= str(day)[:10] <= '2026-12-31':
+        return D(0)
+    return D('.001')
 
 
 def decimal(value):
@@ -19,11 +44,20 @@ def decimal(value):
     raise ValueError('價格須為有限正數')
 
 
+def preview_price(value, symbol):
+    price = decimal(value)
+    if is_etf(symbol) and align(price, True, symbol=symbol) != price:
+        raise ValueError('ETF 價格不符合跳動檔位')
+    return price
+
+
 def clamp(price, low, high):
     return min(high, max(low, price))
 
 
-def _bands(day):
+def _bands(day, symbol):
+    if is_etf(symbol):
+        return ETF_BANDS
     if day is not None and str(day) >= UNIFIED_DOLLAR_TICK:
         return (*BANDS[:4], (D('Infinity'), D('1')))
     return BANDS
@@ -33,18 +67,18 @@ def _step(price, bands, *, down=False):
     return next(step for bound, step in bands if price < bound or (down and price == bound))
 
 
-def align(price, up, day=None):
+def align(price, up, day=None, *, symbol=None):
     price = decimal(price)
-    step = _step(price, _bands(day))
+    step = _step(price, _bands(day, symbol))
     rounding = ROUND_CEILING if up else ROUND_FLOOR
     return (price / step).to_integral_value(rounding=rounding) * step
 
 
-def move(price, count, day=None):
+def move(price, count, day=None, *, symbol=None):
     price = decimal(price)
-    if align(price, True, day) != price:
+    if align(price, True, day, symbol=symbol) != price:
         raise ValueError('move 起點必須為合法 Tick')
-    bands = _bands(day)
+    bands = _bands(day, symbol)
     for _ in range(abs(count)):
         step = _step(price, bands, down=count < 0)
         price += step if count > 0 else -step
@@ -53,15 +87,15 @@ def move(price, count, day=None):
     return price
 
 
-def short_sale_limit(reference, day):
+def short_sale_limit(reference, day, *, symbol=None):
     """MAT0025 requires the sell order price to be strictly above its reference."""
     reference = decimal(reference)
-    at_or_above = align(reference, True, day)
-    return move(at_or_above, 1, day) if at_or_above == reference else at_or_above
+    at_or_above = align(reference, True, day, symbol=symbol)
+    return move(at_or_above, 1, day, symbol=symbol) if at_or_above == reference else at_or_above
 
 
-def targets(cost, side, cfg, low, high, day=None):
-    fee, tax, borrow = (D(cfg[key]) for key in ('fee', 'tax', 'borrow'))
+def targets(cost, side, cfg, low, high, day=None, *, symbol=None):
+    fee, tax, borrow = D(cfg['fee']), sell_tax(cfg, symbol, day), D(cfg['borrow'])
     tp, sl = (D(cfg[key]) for key in ('take_profit', 'stop_loss'))
     if side == 'LONG':
         # Sell proceeds after tax/fee minus entry cost.
@@ -71,11 +105,11 @@ def targets(cost, side, cfg, low, high, day=None):
         # Entry proceeds after tax/fee/borrow minus cover cost.
         raw_tp = cost * (1 - fee - tax - borrow - tp) / (1 + fee)
         raw_sl = cost * (1 - fee - tax - borrow + sl) / (1 + fee)
-    return (clamp(align(raw_tp, side == 'LONG', day), low, high),
-            clamp(align(raw_sl, side == 'SHORT', day), low, high))
+    return (clamp(align(raw_tp, side == 'LONG', day, symbol=symbol), low, high),
+            clamp(align(raw_sl, side == 'SHORT', day, symbol=symbol), low, high))
 
 
-def timed_best_price(book, side, now, max_age, low, high):
+def timed_best_price(book, side, now, max_age, low, high, *, symbol=None):
     """Return a valid contra-side price from an independently timed order book."""
     if not book:
         return None
@@ -86,7 +120,7 @@ def timed_best_price(book, side, now, max_age, low, high):
         if (at.astimezone(now.tzinfo).date() == now.date()
                 and 0 <= (now - at).total_seconds() <= max_age
                 and book[field + '_shares'] > 0 and D(low) <= price <= D(high)
-                and align(price, True, now.date()) == price):
+                and align(price, True, now.date(), symbol=symbol) == price):
             return price
     except (ArithmeticError, KeyError, TypeError, ValueError):
         return None
@@ -103,11 +137,11 @@ def guard_ticks(config):
     return ticks
 
 
-def limit_guard(low, high, long, ticks, day):
+def limit_guard(low, high, long, ticks, day, *, symbol=None):
     try:
-        if align(low, True, day) != low or align(high, True, day) != high:
+        if align(low, True, day, symbol=symbol) != low or align(high, True, day, symbol=symbol) != high:
             return None
-        guard = move(low, ticks, day) if long else move(high, -ticks, day)
+        guard = move(low, ticks, day, symbol=symbol) if long else move(high, -ticks, day, symbol=symbol)
     except (ArithmeticError, TypeError, ValueError):
         return None
     return guard if low < guard < high else None

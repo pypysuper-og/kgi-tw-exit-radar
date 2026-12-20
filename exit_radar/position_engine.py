@@ -14,9 +14,11 @@ from .position_accounting import (
 )
 from .prices import (
     DEFAULT_GUARD_TICKS, align, clamp, decimal, guard_ticks, limit_guard, move,
-    short_sale_limit, targets, timed_best_price,
+    short_sale_limit, targets, timed_best_price, product_for,
 )
 from .trading_time import stamp
+from .order_control import finish_manual_cancel
+from .working_orders import OPEN_CONTROLS
 
 MARKET_OPEN = time(9)
 CLOSING_START = time(13, 25)
@@ -38,7 +40,6 @@ DEFAULTS = {
 CLOSE_GOALS = frozenset(('STOP', 'FORCE', 'EXTREME', 'CLOSING'))
 PRIORITY_EXITS = CLOSE_GOALS - {'STOP'}
 AT_LIMIT_EXITS = frozenset(('MARKET_ROD', 'EXTREME'))
-OPEN_CONTROLS = frozenset(('pending', 'submitted', 'unknown'))
 TERMINAL_REPORTS = frozenset(('CANCELLED', 'FILLED', 'REJECTED'))
 CANCEL_NOTES = {
     'NO_FILL_REPRICE': '出場單逾時未有新成交，撤銷確認後重新計價',
@@ -137,7 +138,7 @@ def short_sale_wait(state, unit, now):
     if not quote or quote['trade_shares'] <= 0:
         return True
     reference = restriction['reference']
-    if short_sale_limit(reference, now.date()) > Decimal(unit['high']):
+    if short_sale_limit(reference, now.date(), symbol=unit['symbol']) > Decimal(unit['high']):
         return True
     at = stamp(quote['at'])
     valid = (stamp(restriction['since']) < at
@@ -245,7 +246,7 @@ class _EventTransition:
 
     def _targets(self, unit):
         return targets(average(unit), unit['side'], self.config, Decimal(unit['low']),
-                       Decimal(unit['high']), self.day)
+                       Decimal(unit['high']), self.day, symbol=unit.get('symbol'))
 
     def _propose(self, kind, **fields):
         number = self.book['seq'] + 1
@@ -307,7 +308,7 @@ class _EventTransition:
             restriction = short_sale_restriction(self.book, unit, self.now)
             if restriction:
                 reference = restriction['reference']
-                price = max(Decimal(price), short_sale_limit(reference, self.day))
+                price = max(Decimal(price), short_sale_limit(reference, self.day, symbol=symbol))
                 extras.update(short_sale_reference=reference,
                               short_sale_trade_at=self.book['quotes'][symbol]['at'],
                               quote_max_age=self.config['stale_seconds'])
@@ -368,7 +369,7 @@ class _EventTransition:
         depth = self.event.get('timed_depth', {}) if self.live_prices else self.book['quotes']
         close_side = 'LONG' if unit['side'] == 'SHORT' else 'SHORT'
         return timed_best_price(depth.get(unit['symbol']), close_side, self.now,
-                                self.config['stale_seconds'], unit['low'], unit['high'])
+                                self.config['stale_seconds'], unit['low'], unit['high'], symbol=unit['symbol'])
 
     def _operator_controls(self, order_id):
         return any(c.get('logical_order') == order_id and c['status'] in OPEN_CONTROLS
@@ -398,7 +399,7 @@ class _EventTransition:
             return
         restriction = short_sale_restriction(self.book, unit, self.now)
         if restriction:
-            quote = max(quote, short_sale_limit(restriction['reference'], self.day))
+            quote = max(quote, short_sale_limit(restriction['reference'], self.day, symbol=unit['symbol']))
         if quote == Decimal(original):
             self._retain_timed_order(order_id, order, quote)
         else:
@@ -556,10 +557,10 @@ class _EventTransition:
             base = Decimal(quote['last'])
         if base <= 0:
             base = extreme
-        base = clamp(align(base, is_short, self.day), lower, upper)
+        base = clamp(align(base, is_short, self.day, symbol=unit['symbol']), lower, upper)
         steps = self.config['sweep_ticks'] * (1 if is_short else -1)
         try:
-            price = move(base, steps, self.day)
+            price = move(base, steps, self.day, symbol=unit['symbol'])
         except ValueError:
             price = extreme
         self._create_order(unit, 'STOP_ROD', shares, clamp(price, lower, upper))
@@ -675,6 +676,7 @@ class _EventTransition:
             return
         unit = self.units[order['unit']]
         order.update(cancel_pending=False, want_cancel=False)
+        finish_manual_cancel(self.book, order, self.at)
         if order['purpose'] == 'ENTRY':
             if order['terminal'] == 'REJECTED':
                 self._alert('開倉被拒絕；保留已占用日額度以採保守計算', unit=unit['ticket'])
@@ -698,7 +700,7 @@ class _EventTransition:
             self._hold('出場委託被拒絕，禁止自動重送', unit['symbol'])
             return
 
-        if order['purpose'] != 'IOC' or _remainder(unit) <= 0 or unit['intent'] == 'CLOSING':
+        if not automatic or order['purpose'] != 'IOC' or _remainder(unit) <= 0 or unit['intent'] == 'CLOSING':
             return
         intentional_withdrawal = (order.get('local_withdraw')
                                   or order.get('cancel_reason') == 'NO_FILL_REPRICE'
@@ -729,11 +731,11 @@ class _EventTransition:
             if self.simulation:
                 self.book['external_imports'] = {}
 
-        for item in packet['contracts'].values():
+        for symbol, item in packet['contracts'].items():
             floor = decimal(item['low'])
             ceiling = decimal(item['high'])
-            if not (floor < ceiling and align(floor, True, self.day) == floor
-                    and align(ceiling, True, self.day) == ceiling):
+            if not (floor < ceiling and align(floor, True, self.day, symbol=symbol) == floor
+                    and align(ceiling, True, self.day, symbol=symbol) == ceiling):
                 raise ValueError('漲跌停參考價非法')
         self.book.update(contracts=packet['contracts'], disposal=packet['disposal'])
         if opening:
@@ -748,8 +750,9 @@ class _EventTransition:
         if not MARKET_OPEN <= self.clock < self.entry_cutoff:
             raise ValueError('不在允許開倉時段')
         product = self.book['contracts'].get(symbol)
-        if not product or product.get('product') != 'STOCK_COMMON' or not product.get('daytrade'):
-            raise ValueError('未驗證的一般股票整股當沖資格')
+        instrument = product_for(symbol)
+        if not product or not instrument or product.get('product') != instrument or not product.get('daytrade'):
+            raise ValueError('未驗證的股票或 ETF 整張當沖資格')
         if symbol in self.book['disposal']:
             raise ValueError('處置股禁止開倉')
 
@@ -762,16 +765,16 @@ class _EventTransition:
             raise ValueError('只接受正整股股數')
         lower = Decimal(product['low'])
         upper = Decimal(product['high'])
-        if not lower <= price <= upper or align(price, True, self.day) != price:
+        if not lower <= price <= upper or align(price, True, self.day, symbol=symbol) != price:
             raise ValueError('開倉價格非法')
         if (request['entry_cond'] not in product['entry_conditions'][direction]
                 or request['exit_cond'] not in product['exit_conditions'][direction]):
             raise ValueError('未核准的開倉／平倉交易別')
-        _, protective = targets(price, direction, self.config, lower, upper, self.day)
+        _, protective = targets(price, direction, self.config, lower, upper, self.day, symbol=symbol)
         is_short = direction == 'SHORT'
         buffer = self.config['buffer_ticks']
-        if (is_short and protective > move(upper, -buffer, self.day)
-                or not is_short and protective < move(lower, buffer, self.day)):
+        if (is_short and protective > move(upper, -buffer, self.day, symbol=symbol)
+                or not is_short and protective < move(lower, buffer, self.day, symbol=symbol)):
             raise ValueError('停損空間不足')
 
         reserve = shares * (upper if is_short else price)
@@ -1026,7 +1029,7 @@ class _EventTransition:
             return
 
         product = self.book['contracts'].get(symbol)
-        eligible = (product and product.get('product') == 'STOCK_COMMON'
+        eligible = (product and product_for(symbol) and product.get('product') == product_for(symbol)
                     and (not self.live_prices or contract_for_day(product, self.day, exit_only=True)))
         for unit in self.units.values():
             if unit['symbol'] != symbol or _remainder(unit) <= 0 or unit.get('simulated_exit'):
@@ -1059,7 +1062,7 @@ class _EventTransition:
             lower = Decimal(product['low'])
             upper = Decimal(product['high'])
             if lower <= last <= upper:
-                guard = limit_guard(lower, upper, is_long, ticks, self.day)
+                guard = limit_guard(lower, upper, is_long, ticks, self.day, symbol=unit['symbol'])
         guard_crossed = guard is not None and (last <= guard if is_long else last >= guard)
         if guard_crossed:
             unit['exit_trigger'] = {
@@ -1143,6 +1146,10 @@ class _EventTransition:
             return
 
         self.orders.update(deepcopy(confirmed_orders))
+        for key in confirmed_orders:
+            order = self.orders[key]
+            if order.get('manual_cancel_id') and not active_order(order):
+                finish_manual_cancel(self.book, order, self.at)
         self.book.update(
             seen_fills=list(dict.fromkeys(self.book['seen_fills'] + snapshot['seen_fills'])),
             symbol_holds=holds, frozen=False, phase='READY', retry=0, retry_at=None,

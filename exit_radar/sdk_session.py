@@ -22,7 +22,7 @@ from uuid import uuid4
 from .trading_time import TZ
 from .external_positions import classify_credit_fills, credit_report_balances
 from .order_options import WATCH_LIMIT, contract_for_day, observed_exit_phase
-from .prices import align, decimal, short_sale_limit, timed_best_price
+from .prices import align, decimal, product_for, short_sale_limit, timed_best_price
 from .position_engine import CLOSING_START, MARKET_CLOSE
 from .position_accounting import CREDIT_CONDITIONS, position_key, trade_conditions
 from .working_orders import opposite_in_flight
@@ -35,6 +35,13 @@ class BoundaryError(ValueError):
 
 class ControlNotSent(BoundaryError):
     """A locally rejected control request made no brokerage mutation."""
+
+
+class _CancelAttempt:
+    """The event loop can revoke a queued cancellation until the SDK thread claims it."""
+    def __init__(self, deadline):
+        self.deadline = deadline
+        self.started = self.closed = False
 
 
 class MarketExitDeferred(ControlNotSent):
@@ -135,7 +142,8 @@ class SafeLines:
 
 
 class SDKSession:
-    def __init__(self, *, sdk_factory=None, on_progress=None, diagnostic_runtime=None):
+    def __init__(self, *, sdk_factory=None, on_progress=None, diagnostic_runtime=None, should_stop=None):
+        self.should_stop = should_stop or (lambda: False)
         self.sdk_factory = sdk_factory
         # Process-scoped verification guard, inherited by supervised engine restarts.
         # The HTTP/UI surface cannot remove it during this session.
@@ -153,6 +161,9 @@ class SDKSession:
         self.accounts = {}
         self.account_count = 0
         self.quote_only = False
+        self.paper_trading = False
+        self.market_clock = None
+        self.etf_checks = {}
         self.quote_identity = None
         self.subscription_keys = []
         self.quote_login_generation = None
@@ -225,7 +236,9 @@ class SDKSession:
 
     def public(self):
         with self.lock:
+            clock = self.market_clock
             return dict(status=self.status, environment=self.environment,
+                        market_clock=clock.status() if clock is not None else None,
                         read_only=self.read_only, blocked_mutations=self.blocked_mutations,
                         account_key=self.account_key, account_label=self.account_label,
                         accounts=[dict(key=key, label=row['label']) for key, row in self.accounts.items()],
@@ -245,6 +258,11 @@ class SDKSession:
         except Full:
             self.dropped += 1
 
+    def market_now(self, local=None):
+        local = local or datetime.now(TZ)
+        clock = self.market_clock
+        return clock.now(local) if clock is not None else local
+
     def _raw(self, raw, generation=None):
         fields = ('symbol', 'exchange', 'data_type', 'datetime', 'close', 'volume',
                   'total_volume', 'simtrade', 'status_remarks', 'raise_fall_remarks', 'bid_prices',
@@ -258,7 +276,8 @@ class SDKSession:
                 value = value.isoformat()
             copied[key] = value
         generation = self.generation if generation is None else generation
-        received = datetime.now(TZ)
+        computer = datetime.now(TZ)
+        received = self.market_now(computer)
         evidence = raw_exit_market(copied, received)
         book = raw_timed_book(copied, received)
         if evidence or book:
@@ -280,7 +299,8 @@ class SDKSession:
                     last = self.timed_books.get(copied['symbol'])
                     if not last or book['at'] >= last['at']:
                         self.timed_books[copied['symbol']] = book
-        self._event('quote', raw=copied, received_at=received.isoformat(), generation=generation)
+        self._event('quote', raw=copied, received_at=received.isoformat(), generation=generation,
+                    computer_received_at=computer.isoformat())
 
     def timed_depth(self, generation, symbols):
         with self.lock:
@@ -314,7 +334,7 @@ class SDKSession:
                 self.quote_login_generation = generation
             elif code == getattr(namespace, 'SUBSCRIBE_FAIL', 'SUBSCRIBE_FAIL') or enum_name(code) == 'SUBSCRIBE_FAIL':
                 # The public event contract does not identify a specific symbol.
-                self.quote_subscription_failure = (generation, datetime.now(TZ).isoformat())
+                self.quote_subscription_failure = (generation, self.market_now().isoformat())
 
     def quote_subscription_evidence(self):
         with self.lock:
@@ -326,17 +346,29 @@ class SDKSession:
     async def call(self, method, *args, limit=45):
         async with self.io_lock:
             if self.status == 'unresponsive':
-                raise BoundaryError('上一個券商呼叫尚未交回控制，不能再送出要求')
+                error = ControlNotSent if method == 'control_order' else BoundaryError
+                raise error('上一個券商呼叫尚未交回控制，不能再送出要求')
             if method == 'login' and self.api is not None and self.status != 'login_failed':
                 raise BoundaryError('請先登出目前的連線')
             return await self._call(method, *args, limit=limit)
 
     async def _call(self, method, *args, limit):
         self.call_started, self.call_limit = time.monotonic(), limit
+        attempt = _CancelAttempt(self.call_started + limit) if method == 'control_order' else None
+
+        def close_before_dispatch():
+            if attempt is None:
+                return False
+            with self.lock:
+                attempt.closed = True
+                return not attempt.started
+
         def invoke():
             # No SDK call or exception body is recorded before redaction.
             try:
                 with redirect_stdout(self.output), redirect_stderr(self.output):
+                    if attempt is not None:
+                        return self._control_order(*args, attempt=attempt)
                     return getattr(self, '_' + method)(*args)
             finally:
                 self.output.finish()
@@ -347,6 +379,9 @@ class SDKSession:
                 self.native_failure = None
             return result
         except asyncio.TimeoutError:
+            if close_before_dispatch():
+                self._progress('unresponsive', '查詢原單逾時，這次沒有送出撤單。', status='unresponsive')
+                raise ControlNotSent('原單查詢逾時，沒有送出撤單') from None
             self._progress('unresponsive', '券商呼叫逾時；結果未明，保留帳本，不重送委託。',
                            status='unresponsive')
             raise BoundaryError('券商呼叫尚未交回控制，等待監督程序恢復') from None
@@ -371,11 +406,14 @@ class SDKSession:
                 self._progress('failed', explanation)
             else:
                 self._line(explanation)
+            if close_before_dispatch() and not isinstance(error, ControlNotSent):
+                raise ControlNotSent('原單查詢或核對未完成，沒有送出撤單') from None
             if isinstance(error, BoundaryError):
                 raise
             self._line('券商介面中斷：' + type(error).__name__)
             raise BoundaryError('券商介面未完成：' + type(error).__name__ + '；保留原結果待核對') from None
         finally:
+            close_before_dispatch()
             if self.status != 'unresponsive':
                 self.call_started = None
 
@@ -464,6 +502,7 @@ class SDKSession:
 
     def _bind_quotes(self):
         self.generation += 1
+        self.etf_checks.clear()
         with self.lock:
             self.market_order_status.clear()
             self.last_regular_trades.clear()
@@ -499,6 +538,51 @@ class SDKSession:
         self._progress('quote_only', '無證券帳號，使用即時行情進行本機模擬', status='quote_only')
         return contracts
 
+    @staticmethod
+    def _etf_basis(currencies, lots):
+        """No currency or lot defaults at the broker boundary."""
+        currencies = [str(x).strip().upper() for x in currencies if x is not None and str(x).strip()]
+        lots = [x for x in lots if x is not None and str(x).strip()]
+        try:
+            if (any(c not in ('TWD', 'NTD') for c in currencies)
+                    or any(number(n) != 1000 for n in lots)):
+                return 'unsupported'
+        except (BoundaryError, ArithmeticError):
+            return 'unsupported'
+        return 'verified' if currencies and lots else 'pending'
+
+    def _verify_etf_lots(self, contracts, symbols, today):
+        # SDK 2.1.2 Order.contract normally lacks both fields. Query only a needed
+        # symbol, never the whole catalog. Bind successful reads to this connection/day.
+        query = getattr(getattr(self.api, 'Order', None), 'TSECreditInfo', None)
+        if self.paper_trading or not self.account_key or not callable(query):
+            return
+        pending = []
+        now = time.monotonic()
+        for symbol, contract in contracts.items():
+            if contract.get('etf_basis') != 'pending':
+                continue
+            key = (today, self.generation, self.account_key, symbol, contract['reference_date'])
+            checked, verified = self.etf_checks.get(key, (None, False))
+            if verified:
+                contract['etf_basis'] = 'TSECreditInfo'
+            elif symbol in symbols and (checked is None or now - checked >= 60):
+                pending.append((checked or 0, key))
+        if not pending or self.should_stop() or self.status != 'connected':
+            return
+        _, key = min(pending)
+        symbol = key[3]
+        try:
+            info, = records(query(symbol))
+            verified = (str(info.get('StockNo', '')).strip().upper() == symbol
+                        and str(info.get('ErrCode', '')).strip() in ('0', '0000', '000000')
+                        and self._etf_basis([info.get('Currency')], [info.get('TradeUnit')]) == 'verified')
+        except Exception:
+            verified = False  # No response or a malformed/ambiguous result is no proof.
+        self.etf_checks[key] = (now, verified)
+        if verified and (self.generation, self.account_key) == key[1:3] and self.status == 'connected':
+            contracts[symbol]['etf_basis'] = 'TSECreditInfo'
+
     def _contracts(self, exit_symbols=()):
         if self.account_key:
             contracts = self.api.Order.contract('dic')
@@ -514,23 +598,39 @@ class SDKSession:
                 contracts[symbol] = dict(name=row.get('股票名稱', symbol), update_date=str(row.get('日期', '')),
                     bull_limit=row.get('次日漲停價', 0), bear_limit=row.get('次日跌停價', 0),
                     ref_price=row.get('次日開盤參考價', 0),
+                    **{k: row[k] for k in ('交易幣別', 'currency', 'Currency', '交易單位',
+                                           'lot_size', 'unit_shares', 'TradeUnit') if k in row},
                     day_trade='No' if banned or not buy else 'Yes' if sell else 'OnlyBuy')
         if not isinstance(contracts, dict):
             raise BoundaryError('未取得當日商品資料')
         result = {}
         for symbol, item in contracts.items():
-            symbol = str(symbol)
-            if not re.fullmatch(r'[1-9]\d{3}', symbol):
+            symbol = str(symbol).strip().upper()
+            product = product_for(symbol)
+            if not product:
                 continue
             get = lambda key, default=None: item.get(key, default) if isinstance(item, dict) else getattr(item, key, default)
             eligibility = str(get('day_trade', '')).lower()
             both = eligibility in ('yes', 'true', '1')
             long_only = eligibility in ('onlybuy', 'only_buy')
-            lo, hi = Decimal(str(get('bear_limit', 0))), Decimal(str(get('bull_limit', 0)))
+            if product == 'ETF':
+                basis = self._etf_basis([get('交易幣別'), get('currency'), get('Currency')],
+                                        [get('交易單位'), get('lot_size'), get('unit_shares'), get('TradeUnit')])
+                if basis == 'unsupported' or str(get('symbol', symbol)).strip().upper() != symbol:
+                    continue
+                if self.paper_trading and basis == 'pending':
+                    basis = 'paper'  # Local simulation only. Never usable by _create.
+            try:
+                lo, hi = Decimal(str(get('bear_limit', 0))), Decimal(str(get('bull_limit', 0)))
+            except ArithmeticError:
+                continue
             if not lo.is_finite() or not hi.is_finite() or not 0 < lo < hi:
                 continue
+            if product == 'ETF' and (align(lo, True, symbol=symbol) != lo
+                                     or align(hi, True, symbol=symbol) != hi):
+                continue
             credit_route = all(hasattr(self.sdk.OrderCond, condition) for condition in CREDIT_CONDITIONS)
-            result[symbol] = dict(product='STOCK_COMMON', daytrade=both or long_only, low=str(lo), high=str(hi),
+            result[symbol] = dict(product=product, daytrade=both or long_only, low=str(lo), high=str(hi),
                 name=str(get('name', symbol)), reference=str(get('ref_price', 0)),
                 reference_date=str(get('update_date', '')),
                 eligibility='可先賣後買當沖' if both else '僅可先買後賣當沖' if long_only else '未開放現股當沖',
@@ -539,9 +639,12 @@ class SDKSession:
                     'SHORT': ['CASH_SELLING'] + ([CREDIT_CONDITIONS[1]] if credit_route else []) if both else []},
                 exit_conditions={'LONG': ['CASH'] + ([CREDIT_CONDITIONS[1]] if credit_route else []),
                                  'SHORT': ['CASH'] + ([CREDIT_CONDITIONS[0]] if credit_route else [])})
+            if product == 'ETF':
+                result[symbol]['etf_basis'] = basis
         if not result:
             raise BoundaryError('未取得支援的整股當沖商品')
-        today = datetime.now(TZ).strftime('%Y%m%d')
+        today = self.market_now().strftime('%Y%m%d')
+        self._verify_etf_lots(result, set(exit_symbols), today)
         missing = sorted(s for s in exit_symbols if s in result and not contract_for_day(result[s], today))
         read_snapshot = getattr(getattr(self.api, 'Data', None), 'get_snapshots', None)
         if missing and callable(read_snapshot):
@@ -551,11 +654,12 @@ class SDKSession:
                 snapshots = {}
             if isinstance(snapshots, dict):
                 for symbol in missing:
-                    self._apply_snapshot_reference(result[symbol], snapshots.get(symbol), today)
+                    self._apply_snapshot_reference(result[symbol], snapshots.get(symbol), today, symbol=symbol,
+                                                   now=self.market_now())
         return result
 
     @staticmethod
-    def _apply_snapshot_reference(contract, snapshot, today):
+    def _apply_snapshot_reference(contract, snapshot, today, *, symbol=None, now=None):
         if snapshot is None or getattr(snapshot, 'exchange', '') not in ('TWSE', 'OTC'):
             return
         stamp = str(getattr(snapshot, 'datetime', ''))
@@ -563,13 +667,14 @@ class SDKSession:
             return
         try:
             observed = datetime.strptime(stamp, '%Y%m%d%H%M%S').replace(tzinfo=TZ)
-            if observed > datetime.now(TZ):
+            if observed > (now or datetime.now(TZ)):
                 return
             low, high, reference = (Decimal(str(getattr(snapshot, key, 0))) for key in
                                     ('limit_down', 'limit_up', 'reference_price'))
             if not all(x.is_finite() for x in (low, high, reference)) or not 0 < low <= reference <= high or low >= high:
                 return
-            if align(low, True, observed.date()) != low or align(high, True, observed.date()) != high:
+            if (align(low, True, observed.date(), symbol=symbol) != low
+                    or align(high, True, observed.date(), symbol=symbol) != high):
                 return
         except (ArithmeticError, ValueError):
             return
@@ -741,7 +846,7 @@ class SDKSession:
                 price_confirmed=bool(operations and enum_name(operations[-1].task) == 'UpdatePrice'
                                      and enum_name(operations[-1].status) == 'Success')))
         fills = []
-        day = datetime.now(TZ).strftime('%Y%m%d')
+        day = self.market_now().strftime('%Y%m%d')
         for row in rows:
             selected = self.accounts[self.account_key]
             if row.get('Account') is not None and str(row['Account']) != selected['account']:
@@ -772,12 +877,16 @@ class SDKSession:
         if self.status != 'connected' or not self.account_key:
             raise BoundaryError('尚未選定可查詢在途委託的證券帳號')
         reports = reports or self._reports()
-        return make_view(self, reports, reports.get('order_rows') if 'order_rows' in reports else self.api.Account.OrderReport())
+        rows = reports.get('order_rows') if 'order_rows' in reports else self.api.Account.OrderReport()
+        return make_view(self, reports, rows, now=self.market_now())
 
-    def _inspect_control(self, payload):
-        if (payload.get('account_key') != self.account_key or payload.get('generation') != self.generation
+    def _check_control_owner(self, payload):
+        if (self.should_stop() or payload.get('account_key') != self.account_key or payload.get('generation') != self.generation
                 or self.status != 'connected'):
             raise ControlNotSent('帳號或連線已變更，請重新讀取在途委託')
+
+    def _inspect_control(self, payload):
+        self._check_control_owner(payload)
         view = self._working_orders()
         row = next((r for r in view['orders'] if r['broker_id'] == payload.get('broker_id')), None)
         if row and row['symbol'] in view.get('symbol_issues', {}):
@@ -786,16 +895,8 @@ class SDKSession:
             raise ControlNotSent('原單已了結或未取得可信剩餘量，沒有送出操作')
         if row['revision'] != payload.get('revision'):
             raise ControlNotSent('原單狀態已更新，請重新查看成交與剩餘量')
-        if payload.get('action') == 'reprice':
-            price = decimal(str(payload.get('price', '')))
-            contract = self._contracts().get(row['symbol'])
-            today = datetime.now(TZ).date()
-            if (not row['can_reprice'] or not contract or not Decimal(contract['low']) <= price <= Decimal(contract['high'])
-                    or not contract_for_day(contract, today)
-                    or align(price, True, today) != price):
-                raise ControlNotSent('只能修改限價委託，價格須符合當日上下限與合法檔位')
-        elif payload.get('action') != 'cancel':
-            raise ControlNotSent('不支援的委託操作')
+        if payload.get('action') != 'cancel' or 'price' in payload:
+            raise ControlNotSent('在途委託只提供撤單')
         return row
 
     def _assert_writable(self):
@@ -803,19 +904,33 @@ class SDKSession:
             self.blocked_mutations += 1
             raise ControlNotSent('本次為唯讀驗證；禁止送單、改單及撤單')
 
-    def _control_order(self, payload):
+    def _control_order(self, payload, *, attempt=None):
         self._assert_writable()
-        self._inspect_control(payload)  # Recheck immediately on the same SDK owner thread.
-        if payload['action'] == 'reprice':
-            self.api.Order.update_order(payload['broker_id'], price=float(payload['price']))
-        else:
-            self.api.Order.cancel_order(payload['broker_id'])
+        row = self._inspect_control(payload)
+        # A final report read can block. Re-check authority *after* it returns.
+        cancel, native = self.api.Order.cancel_order, payload['broker_id']
+        with self.lock:
+            self._assert_writable()
+            self._check_control_owner(payload)
+            if (not attempt or attempt.closed or attempt.started or time.monotonic() >= attempt.deadline
+                    or row.get('day') != self.market_now().strftime('%Y%m%d')):
+                raise ControlNotSent('撤單已過期，請重新查看當日委託')
+            attempt.started = True
+        # Release the lock before native I/O. A timeout here is indeterminate.
+        cancel(native)
         return dict(requested=True)  # Exchange outcome is confirmed by subsequent reports.
 
     def _query_reports(self):
         if not self.account_key or self.status != 'connected':
             raise BoundaryError('沒有選定的證券帳號，無法查詢券商委託與成交')
         selected = self.accounts[self.account_key]
+        def sequence_id(value):
+            # Numeric coercion has already lost any leading zeroes. Never reconstruct them.
+            if (isinstance(value, str) and value.strip().lower() not in ('nan', 'nat', 'none', 'null')
+                    and re.fullmatch(r'[A-Za-z0-9]{1,64}', value.strip())):
+                return value.strip()
+            return ''
+
         def clean(rows, fill=False):
             output = []
             for row in rows:
@@ -824,6 +939,8 @@ class SDKSession:
                 if row.get('BrokerId') is not None and str(row['BrokerId']) != selected['broker']:
                     raise BoundaryError('回報分公司與目前選定帳號不同')
                 lot = str(row.get('OrdLot', ''))
+                cnt, cntn = sequence_id(row.get('CNT')), sequence_id(row.get('CNTN'))
+                flag = str(row.get('PriceFlagN', '')).strip()
                 output.append(dict(order_id=str(row.get('OrderNo', '')), symbol=str(row.get('StockID', '')),
                     side=str(row.get('Side', '')), price=str(row.get('Price', '')),
                     quantity=str(row.get('DealQty' if fill else 'Qty', '')),
@@ -831,13 +948,16 @@ class SDKSession:
                     lot=lot, condition=str(row.get('OrdClass', '')), tif=str(row.get('TimeInForceN', '')),
                     kind='F' if fill else str(row.get('OrderFunc', '')),
                     day=str(row.get('TradeDate', '')), at=str(row.get('ReportTime', '')),
-                    sequence=str(row.get('CNTN') or row.get('CNT') or ''),
+                    # Keep the old combined label for display. A missing table scalar
+                    # may have no truth value. Display conversion never supplies evidence.
+                    sequence=sequence_id(str(row.get('CNTN'))) or sequence_id(str(row.get('CNT'))),
+                    cnt=cnt, cntn=cntn, price_flag=flag if flag in ('1', '2') else '',
                     code=str(row.get('ErrCode', '')), message=self.output.redact(str(row.get('ErrMsg', '')))))
             return output
         orders = clean(records(self.api.Account.OrderReport()))
         fills = clean(records(self.api.Account.ExecReport()), True)
         return dict(account_key=self.account_key, account_label=self.account_label, environment=self.environment,
-                    read_at=datetime.now(TZ).isoformat(), orders=orders[-1000:], fills=fills[-1000:],
+                    read_at=self.market_now().isoformat(), orders=orders[-1000:], fills=fills[-1000:],
                     order_count=len(orders), fill_count=len(fills), row_limit=1000,
                     source='SDK 目前保存的券商回報；讀取時間不等於回報發生時間')
 
@@ -860,8 +980,11 @@ class SDKSession:
             contract = self._contracts(() if entering else (symbol,)).get(symbol)
         except Exception:
             raise ControlNotSent('讀取送單前商品資料失敗，沒有送出委託') from None
-        trade_date = datetime.now(TZ).date()
+        trade_date = self.market_now().date()
         day = trade_date.strftime('%Y%m%d')
+        if (product_for(symbol) == 'ETF'
+                and (contract or {}).get('etf_basis') not in ('verified', 'TSECreditInfo')):
+            raise ControlNotSent('ETF 幣別或每張單位數待確認，沒有送出委託')
         if not contract_for_day(contract, day, exit_only=not entering):
             raise ControlNotSent('未取得今日當沖資格與漲跌停資料，沒有送出委託')
         if entering and cmd['order_cond'] not in contract['entry_conditions'][cmd['side']]:
@@ -904,6 +1027,9 @@ class SDKSession:
             qty = current.get(book, 0)
             if (cmd['side'] == 'LONG' and qty < 0) or (cmd['side'] == 'SHORT' and qty > 0):
                 raise ControlNotSent('同標的券商庫存與進場方向衝突，沒有送出委託')
+        if price_type == 'LMT' and contract.get('product') == 'ETF' and (
+                align(cmd['price'], True, trade_date, symbol=symbol) != Decimal(cmd['price'])):
+            raise ControlNotSent('委託價格不符合 ETF 跳動檔位，沒有送出委託')
         if price_type == 'LMT' and not Decimal(contract['low']) <= Decimal(cmd['price']) <= Decimal(contract['high']):
             raise ControlNotSent('委託價格超出當日漲跌停範圍，沒有送出委託')
         short_reference = None
@@ -914,7 +1040,7 @@ class SDKSession:
             if cmd.get('short_sale_reference'):
                 refs.append(Decimal(cmd['short_sale_reference']))
             short_reference = max(refs, default=None)
-        sell_minimum = short_sale_limit(short_reference, trade_date) if short_reference else None
+        sell_minimum = short_sale_limit(short_reference, trade_date, symbol=symbol) if short_reference else None
         if short_reference and (not cmd.get('short_sale_trade_at') or price_type != 'LMT'
                                 or Decimal(cmd['short_sale_reference']) < short_reference
                                 or Decimal(cmd['price']) < sell_minimum):
@@ -927,7 +1053,7 @@ class SDKSession:
             odd_lot=self.sdk.OddLot.Common, name=cmd['sdk_name'])
         if self.status != 'connected' or connection != (self.generation, self.account_key):
             raise ControlNotSent('送出前連線或帳號已變更，沒有送出委託')
-        now = datetime.now(TZ)
+        now = self.market_now()
         clock = now.time()
         if clock >= MARKET_CLOSE:
             if timed:
@@ -942,7 +1068,7 @@ class SDKSession:
             raise MarketExitDeferred('UNKNOWN', now)
         if timed == 'FORCE':
             book = self.timed_depth(connection[0], [symbol]).get(symbol)
-            best = timed_best_price(book, side, now, cmd['quote_max_age'], contract['low'], contract['high'])
+            best = timed_best_price(book, side, now, cmd['quote_max_age'], contract['low'], contract['high'], symbol=symbol)
             if best is not None and sell_minimum:
                 best = max(best, sell_minimum)
             if clock >= CLOSING_START or best != Decimal(cmd['price']):
@@ -956,13 +1082,13 @@ class SDKSession:
             if limit != Decimal(cmd['price']):
                 raise ControlNotSent('當日停板價已變更，須核對後再補掛')
         if timed:
-            send_clock = datetime.now(TZ).time()
+            send_clock = self.market_now().time()
             if send_clock >= MARKET_CLOSE or (timed == 'FORCE') != (send_clock < CLOSING_START):
                 raise TimedExitDeferred('限定時間出場已跨時段，原單尚未送出')
             if self.status != 'connected' or connection != (self.generation, self.account_key):
                 raise ControlNotSent('送出前連線或帳號已變更，沒有送出委託')
         if short_reference:
-            now = datetime.now(TZ)
+            now = self.market_now()
             with self.lock:
                 trade = self.last_regular_trades.get(symbol)
             if (not trade or trade[0] != connection[0]
@@ -980,7 +1106,7 @@ class SDKSession:
         return dict(broker_id=str(broker_id) if broker_id else None)
 
     def _check_exit_market(self, cmd, connection, now=None):
-        now = now or datetime.now(TZ)
+        now = now or self.market_now()
         clock = now.time()
         phase, at = 'UNKNOWN', now
         if market_time(13, 25) <= clock < market_time(13, 30):
@@ -1012,15 +1138,15 @@ class SDKSession:
         if self.status != 'connected' or connection != (self.generation, self.account_key):
             raise ControlNotSent('券商連線或帳號已變更，沒有送出撤單')
         if timed:
-            now = datetime.now(TZ)
+            now = self.market_now()
             if now.time() >= MARKET_CLOSE:
                 return dict(ok=False, retained=True, same_price=None)
             if timed['compare_price'] and now.time() < CLOSING_START:
                 row = candidate[0]
                 book = self.timed_depth(connection[0], [row['symbol']]).get(row['symbol'])
-                price = timed_best_price(book, timed['side'], now, timed['max_age'], timed['low'], timed['high'])
+                price = timed_best_price(book, timed['side'], now, timed['max_age'], timed['low'], timed['high'], symbol=row['symbol'])
                 if price is not None and timed.get('short_sale_reference'):
-                    price = max(price, short_sale_limit(timed['short_sale_reference'], now.date()))
+                    price = max(price, short_sale_limit(timed['short_sale_reference'], now.date(), symbol=row['symbol']))
                 if not row.get('price') or price is None or price == Decimal(row['price']):
                     return dict(ok=False, retained=True, same_price=str(price) if price is not None and row.get('price') else None)
         self.api.Order.cancel_order(broker_id)

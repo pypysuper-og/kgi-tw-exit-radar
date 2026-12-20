@@ -46,6 +46,11 @@ def existing_url(runtime):
     return None
 
 
+class WorkbenchHTTPServer(ThreadingHTTPServer):
+    # WebView loads the first page's assets in a burst alongside health and state polling.
+    request_queue_size = 32
+
+
 class Handler(BaseHTTPRequestHandler):
     def setup(self):
         super().setup()
@@ -242,7 +247,7 @@ def run_server(runtime, port=8773, open_browser=False, stop_signal=None, *,
     server = None
     service = None
     try:
-        server = ThreadingHTTPServer(('127.0.0.1', port), Handler)
+        server = WorkbenchHTTPServer(('127.0.0.1', port), Handler)
         server.timeout = .1
         server.token = secrets.token_urlsafe(24)
         server.local_review = LocalReview(runtime)

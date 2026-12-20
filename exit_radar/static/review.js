@@ -185,13 +185,21 @@
     if (view === 'bubbles') Aquarium.schedule(scene);
   }
 
+  const orderFilters = OrderLedger.filters(el('order-filters'), () => {
+    renderKey = undefined;
+    renderTab();
+  });
+  function selectOrders(orders) {
+    return orderFilters.select({rows:OrderLedger.recorded(orders), replay:true,
+      scope:JSON.stringify([generation,frameView.run])});
+  }
   function renderTab() {
     const book = frameView.ledger;
     const key = [tab, book, frameView.units, recordTab, el('report-kind').value, el('report-symbol').value];
     if (renderKey && key.every((value, index) => value === renderKey[index])) return;
     renderKey = key;
     if (tab === 'working') ReviewLedger.drawWorking(book);
-    if (tab === 'ledger') ReviewLedger.drawLedger(book, frameView.units, recordTab);
+    if (tab === 'ledger') ReviewLedger.drawLedger(book, frameView.units, recordTab, selectOrders);
     if (tab === 'reports') ReviewLedger.drawReports(book);
   }
 
@@ -443,7 +451,7 @@
     if (row.topic === 'position_review') {
       return {...base, kind:'positions', units:Object.entries(p.units).map(([ticket, unit]) => ({...unit, ticket}))};
     }
-    if (['working_review', 'report_review', 'activity'].includes(row.topic)) return {...p, ...base, kind:row.topic};
+    if (['working_review', 'report_review', 'activity', 'control_result'].includes(row.topic)) return {...p, ...base, kind:row.topic};
     if (row.topic === 'broker_order_event' && p.report) {
       return {...p.report, ...base, kind:'callback', source:'券商事件通知'};
     }

@@ -50,7 +50,7 @@ window.ReviewLedger = (() => {
     if (kind === 'control_result') {
       const prior = Object.hasOwn(book.controls, event.control_id) ? book.controls[event.control_id] : null;
       if (!prior) return book;
-      const control = {...prior, status:event.status, updated_at:event.at, message:event.message};
+      const control = {...prior, status:event.status, updated_at:event.at, message:event.message, monitoring_stopped:event.monitoring_stopped};
       book = {...book, controls:{...book.controls, [event.control_id]:control}};
       const row = Object.hasOwn(book.orders, prior.order) ? book.orders[prior.order] : null;
       if (!row) return book;
@@ -90,12 +90,12 @@ window.ReviewLedger = (() => {
 
   function status(row) {
     if (row.filled > row.shares) return '成交量待核對';
-    if (row.terminal && row.watermark > row.filled) return '已知終態，等待成交明細';
+    if (row.terminal && row.watermark != null && row.watermark !== row.filled) return '已知終態，等待成交明細';
     if (row.terminal) return orderStatuses[row.terminal] || row.terminal;
     if (row.filled >= row.shares) return '全數成交';
     if (row.cancel || row.cancel_control) return '撤單待確認';
     if (row.filled) return '部分成交';
-    return row.order_id ? '已取得券商單號' : '待取得單號';
+    return row.order_id ? '已掛未成交' : '待取得單號';
   }
 
   function price(row) {
@@ -112,7 +112,8 @@ window.ReviewLedger = (() => {
         : '依工作台委託紀錄重建 · 此時點缺少全帳戶在途快照';
     const rows = snapshot ? (snapshot.orders || []).map(row => {
       const own = known.get(String(row.broker_id) + '/' + row.symbol);
-      const origin = own && side(own.side) === side(row.side) ? '工作台' : '券商快照';
+      const origin = {bubble_exit:'雷達・自動出場', bubble_entry:'雷達・手動進場', other:'其他平台', unverified:'來源待核對'}[row.origin]
+          || (own && side(own.side) === side(row.side) ? '工作台' : '券商快照');
       return [(row.broker_id || '—') + ' · ' + origin, row.symbol + ' / ' + side(row.side),
         [row.quantity, row.filled, row.remaining].map(format).join(' / '), price(row),
         row.issue || orderStatuses[row.status] || row.status];
@@ -123,7 +124,7 @@ window.ReviewLedger = (() => {
     table(el('working-rows'), rows, 5, snapshot ? '快照沒有在途委託。' : '此時點沒有可重建的在途委託。');
     const controls = Object.values(book.controls).slice(-12).reverse();
     table(el('control-rows'), controls.map(row => [
-      time(row.updated_at || row.at), row.symbol, row.order_id, actions[row.kind], controlStatuses[row.status] || row.status
+      time(row.updated_at || row.at), row.symbol, row.order_id, row.manual_intervention ? '手動撤單' : actions[row.kind], (controlStatuses[row.status] || row.status) + (row.monitoring_stopped ? ' · 已停止自動出場' : '')
     ]), 5, '此時點沒有已錄製的改撤單操作。');
   }
 
@@ -142,7 +143,7 @@ window.ReviewLedger = (() => {
       const qty = Number(unit.closed), allocated = Number(unit.closed_basis ?? unit.notional);
       const value = exit.value + Number(unit.external_exit_value || 0);
       const complete = exit.priced && qty > 0 && exit.qty + Number(unit.external_closed || 0) === qty && value > 0;
-      const fees = [book.fees.fee, book.fees.tax, book.fees.borrow].map(v => v == null ? NaN : Number(v));
+      const fees = [book.fees.fee, unit.sell_tax ?? book.fees.tax, book.fees.borrow].map(v => v == null ? NaN : Number(v));
       const [fee, tax, borrow] = fees, long = unit.side === 'LONG';
       const net = complete && fees.every(Number.isFinite) && Number.isFinite(allocated)
         ? (long ? 1 : -1) * (value - allocated) - (value + allocated) * fee
@@ -153,13 +154,14 @@ window.ReviewLedger = (() => {
     });
   }
 
-  function drawLedger(book, units, tab) {
+  function drawLedger(book, units, tab, selectOrders = rows => rows) {
     if (tab === 'orders') {
-      const rows = Object.values(book.orders).slice().reverse().map(row => [
-        row.symbol, row.order_id || row.order, orderNames[row.purpose] || row.purpose, side(row.side),
+      const orders = Object.values(book.orders).reverse();
+      const rows = selectOrders(orders).map(row => [
+        row.symbol, row.order_id || row.order, row.paper_fill ? '指定價建倉' : row.exit_stage === 'CLOSING' ? '最後一盤' : orderNames[row.purpose] || row.purpose, side(row.side),
         format(row.shares) + ' / ' + format(row.filled), price(row), status(row)
       ]);
-      table(el('ledger-orders'), rows, 7, '此時點沒有已記錄的委託。');
+      table(el('ledger-orders'), rows, 7, orders.length ? '此時點沒有符合篩選條件的委託，請調整勾選或按「重設」。' : '此時點沒有已記錄的委託。');
     } else if (tab === 'closed') {
       table(el('ledger-closed'), closedRows(book, units), 6, '此時點沒有已記錄的了結部位。');
     } else {

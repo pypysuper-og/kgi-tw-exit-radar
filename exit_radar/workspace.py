@@ -17,11 +17,13 @@ import os
 import time
 
 from .trading_time import TZ
-from .prices import DEFAULT_GUARD_TICKS, align, decimal, guard_ticks, targets
+from .prices import (DEFAULT_GUARD_TICKS, align, decimal, guard_ticks, is_etf, preview_price, product_for,
+                     sell_tax, targets)
 from .journal import Journal
-from .recording import Recorder
+from .recording import REPORT_EVIDENCE, Recorder
 from .market import retry_delay
-from .order_options import entry_options
+from .working_orders import cancellation_plan, working_rows
+from .order_options import WATCH_LIMIT, entry_options
 from .position_accounting import (average, entries, active_order, projected_cost, is_credit, position_key,
                                   CREDIT_CONDITIONS)
 from .position_engine import (CLOSING_START, DEFAULTS, DEFAULT_EXIT_REPRICE_SECONDS, closing_intent,
@@ -66,15 +68,18 @@ def csv_source(text):
         at = datetime.fromisoformat(row['at'])
         if at.tzinfo is None:
             raise ValueError('CSV 時間須含時區')
-        if row['symbol'] not in CATALOG:
-            raise ValueError('本版 CSV 限 2330、2317、2454；尚未驗證其他商品')
+        row['symbol'] = row['symbol'].strip().upper()
+        if row['symbol'] not in CATALOG and not is_etf(row['symbol']):
+            raise ValueError('CSV 限 2330、2317、2454 及新臺幣整張 ETF')
         price = decimal(row['price'])
-        if align(price, True, at.astimezone(TZ).date()) != price:
-            raise ValueError('CSV 須使用一般股票合法 Tick')
+        if align(price, True, at.astimezone(TZ).date(), symbol=row['symbol']) != price:
+            raise ValueError('CSV 價格須符合商品跳動檔位')
         result.append(dict(at=at.astimezone(TZ).isoformat(), symbol=row['symbol'],
                            price=str(price)))
     if not result or len(result) > 50000:
         raise ValueError('CSV 須包含 1 至 50000 筆行情')
+    if len({r['symbol'] for r in result}) > WATCH_LIMIT:
+        raise ValueError('CSV 最多 50 檔商品')
     result.sort(key=lambda row: row['at'])
     if len({row['at'][:10] for row in result}) != 1:
         raise ValueError('初版每輪限單一交易日期')
@@ -82,7 +87,8 @@ def csv_source(text):
 
 
 class Workspace:
-    def __init__(self, runtime, *, new=False, config=None, source=None, resume=False, reference_data=None, live=False, recording_context=None):
+    def __init__(self, runtime, *, new=False, config=None, source=None, resume=False, reference_data=None, live=False,
+                 recording_context=None, market_now=None, awaiting_login=False):
         self.live = live
         self.on_activity = None
         self.should_stop = lambda: False
@@ -117,7 +123,14 @@ class Workspace:
         if not stored_source:
             self.journal.db.execute('INSERT INTO demo_source VALUES(1, ?)', (json.dumps(self.source),))
         self.source_kind = 'SuperPy 原始即時行情' if live else saved['source_kind'] if saved else ('已錄製成交行情回放' if source and source[0].get('provenance') else 'CSV 自備資料' if source else '固定腳本示意行情')
-        self.clock = datetime.now(TZ) if live else datetime.fromisoformat(saved['clock'] if saved else self.source[0]['at'])
+        if live and saved and awaiting_login:
+            # A fast PC must not advance an offline, restored journal past a trading
+            # boundary before the first clock sample. Reattach advances it in _update_reference.
+            self.clock = datetime.fromisoformat(self.state.get('now') or saved['clock'])
+        elif live:
+            self.clock = market_now() if market_now else datetime.now(TZ)
+        else:
+            self.clock = datetime.fromisoformat(saved['clock'] if saved else self.source[0]['at'])
         self.cursor = saved['cursor'] if saved else 0
         self.speed = saved['speed'] if saved else 54
         self.playing = bool(resume and saved and saved.get('playing'))
@@ -188,14 +201,41 @@ class Workspace:
         first = {}
         for row in self.source:
             first.setdefault(row['symbol'], D(row['price']))
-        return {symbol: dict(product='STOCK_COMMON', daytrade=True,
-                             name=CATALOG.get(symbol, (symbol,))[0], reference=str(price),
-                             eligibility='離線資料 · 整股當沖示意',
-                             low=str(align(price * D('.9'), True, self.clock.date())),
-                             high=str(align(price * D('1.1'), False, self.clock.date())),
-                             entry_conditions={'LONG': ['CASH', CREDIT_CONDITIONS[0]], 'SHORT': ['CASH_SELLING', CREDIT_CONDITIONS[1]]},
-                             exit_conditions={'LONG': ['CASH', CREDIT_CONDITIONS[1]], 'SHORT': ['CASH', CREDIT_CONDITIONS[0]]})
-                for symbol, price in first.items()}
+        return {symbol: self._paper_contract(symbol, price) for symbol, price in first.items()}
+
+    def _paper_contract(self, symbol, price):
+        day = self.clock.date()
+        low = align(price * D('.9'), True, day, symbol=symbol)
+        high = align(price * D('1.1'), False, day, symbol=symbol)
+        if not low < price < high or align(price, True, day, symbol=symbol) != price:
+            raise ValueError('參考價須符合商品跳動檔位並留有模擬漲跌空間')
+        return dict(product=product_for(symbol), daytrade=True,
+                    name=CATALOG.get(symbol, ('模擬 ETF' if is_etf(symbol) else symbol,))[0],
+                    reference=str(price), low=str(low), high=str(high),
+                    eligibility='離線資料 · 整張當沖示意',
+                    entry_conditions={'LONG': ['CASH', CREDIT_CONDITIONS[0]], 'SHORT': ['CASH_SELLING', CREDIT_CONDITIONS[1]]},
+                    exit_conditions={'LONG': ['CASH', CREDIT_CONDITIONS[1]], 'SHORT': ['CASH', CREDIT_CONDITIONS[0]]})
+
+    def _add_paper_etf(self, body):
+        if self.live or getattr(self, 'broker_execution', False) or body.get('run_id') != self.run_id:
+            raise ValueError('請回到原本的離線模擬帳本新增 ETF')
+        symbol = str(body.get('symbol', '')).strip().upper()
+        if not is_etf(symbol):
+            raise ValueError('請輸入新臺幣 ETF 代號，例如 0050、00878 或 00981A')
+        if symbol in self.contracts:
+            raise ValueError('此商品已在清單，請直接選取')
+        if len(self.contracts) >= WATCH_LIMIT:
+            raise ValueError('模擬清單最多 50 檔')
+        contract = self._paper_contract(symbol, decimal(str(body.get('reference', ''))))
+        contracts = {**self.contracts, symbol: contract}
+        self._send('REFERENCE', day=self.clock.date().isoformat(), contracts=contracts, disposal=self.disposal)
+        self.contracts = contracts
+        self.desired_subscriptions.add(symbol)
+        if self.online:
+            self.subscriptions.add(symbol)
+        self.recorder.emit('reference_data', dict(at=self.clock.isoformat(), contracts=contracts))
+        self._save()
+        return dict(symbol=symbol)
 
     def _save(self):
         body = dict(source_kind=self.source_kind,
@@ -256,8 +296,17 @@ class Workspace:
         for command in commands:
             self.recorder.emit('command', command)
         if kind in ('FILL', 'EXTERNAL_FILL', 'RECONCILE', 'TERMINAL'):
+            updated = self.state
+            for key, control in updated.get('order_controls', {}).items():
+                previous_control = state.get('order_controls', {}).get(key, {})
+                if control.get('manual_intervention') and control['status'] != previous_control.get('status'):
+                    self.recorder.emit('control_result', dict(at=self.clock.isoformat(), control_id=key,
+                                       status=control['status'], message=control.get('message', ''),
+                                       monitoring_stopped=control.get('monitoring_stopped', False)))
+            reviewed = {ticket: dict(unit, sell_tax=str(sell_tax(updated['config'], unit['symbol'], updated['day'])))
+                        for ticket, unit in updated['units'].items()}
             self.recorder.emit('position_review', dict(at=self.clock.isoformat(),
-                               units=self.state['units'], venue_inventory=self.venue_inventory))
+                               units=reviewed, venue_inventory=self.venue_inventory))
         if kind == 'OPERATION_FAILED' and not event.get('symbol'):
             self._schedule_recovery('查核結果未明的原委託')
 
@@ -431,8 +480,8 @@ class Workspace:
             val = D(q[name])
             if not val.is_finite() or val < 0:
                 raise ValueError('報價必須為有限非負數')
-            if val > 0 and align(val, True, self.clock.date()) != val:
-                raise ValueError('報價須符合一般股票 Tick')
+            if val > 0 and align(val, True, self.clock.date(), symbol=row['symbol']) != val:
+                raise ValueError('報價須符合商品跳動檔位')
             q[name] = str(val)
         for name in ('trade_shares', 'bid_shares', 'ask_shares'):
             if type(q[name]) is not int or q[name] < 0:
@@ -543,8 +592,8 @@ class Workspace:
         c = self.contracts[symbol]
         if type(lots) is not int or lots <= 0:raise ValueError('張數須為正整數')
         estimate, shares, scale_in = projected_cost(self.state['units'].values(), symbol, side, lots * 1000,
-                                                   decimal(price), credit=credit)
-        tp, sl = targets(estimate, side, self.state['config'], D(c['low']), D(c['high']), self.clock.date())
+                                                   preview_price(price, symbol), credit=credit)
+        tp, sl = targets(estimate, side, self.state['config'], D(c['low']), D(c['high']), self.clock.date(), symbol=symbol)
         return dict(tp=str(tp), sl=str(sl), low=c['low'], high=c['high'], average=str(estimate), shares=shares, scale_in=scale_in)
 
     def open(self, body, *, paper_fill=False):
@@ -649,6 +698,11 @@ class Workspace:
             if fill['id'] not in self.state.get('manual_closed_ids', []):
                 self._send('MANUAL_CLOSE', ticket=fill['unit'], execution_id=fill['id'], shares=fill['shares'])
         # Snapshot comes from the separate venue, never UI-entered consistent=True.
+        # The local venue is authoritative after a simulated lost cancellation reply.
+        for key, order in self.state['orders'].items():
+            if order.get('manual_cancel_id') and not self.venue[key]['terminal']:
+                self._send('ORDER_CONTROL_RESULT', control_id=order['manual_cancel_id'],
+                           status='not_sent', message='本機核對後原單仍在，未停止監控')
         snapshot = self._reconciliation()
         for key, order in snapshot['orders'].items():
             if not self.state['orders'][key]['broker_id'] and order['broker_id']:
@@ -667,6 +721,33 @@ class Workspace:
         if not self.state['frozen']:
             self.recovery.update(phase='idle', attempt=0, next_retry=None, message='通道、訂閱與帳務已恢復')
             self._recovery_due = None
+
+    def cancel_paper(self, payload):
+        if getattr(self, 'broker_execution', False):
+            raise ValueError('券商帳本不可使用本機撤單')
+        if not self.online:
+            raise ValueError('待模擬帳本恢復後再撤單')
+        plan = cancellation_plan(payload, self.run_id, working_rows(self.state, self.venue, self.run_id))
+        results = []
+        for row, request in plan:
+            if self.should_stop():
+                break
+            key = request['logical_order']
+            control_id = uuid4().hex
+            self._send('ORDER_CONTROL_REQUEST', control_id=control_id, request=request)
+            self._cancel(key)
+            self._drain()
+            if not self.venue[key]['terminal']:
+                self._send('ORDER_CONTROL_RESULT', control_id=control_id, status='unknown',
+                           message='本機撤單結果待核對，不重送')
+            status = self.state['order_controls'][control_id]['status']
+            results.append(dict(broker_id=row['broker_id'], status=status))
+            self._log('ORDER_CONTROL', '本機手動撤單' + ('已確認' if status == 'confirmed' else '待核對'),
+                      control_id=control_id, symbol=row['symbol'], unit=request['ticket'])
+            self._save()
+            if status == 'unknown':
+                break
+        return dict(results=results, total=len(plan))
 
     def manual_exit(self, ticket):
         unit = self.state['units'][ticket]
@@ -698,6 +779,8 @@ class Workspace:
         self.reconcile()
 
     def action(self, path, body):
+        if path == '/api/paper-etf':
+            return self._add_paper_etf(body)
         if path in ('/api/open', '/api/paper-position'):
             direct = path == '/api/paper-position'
             if getattr(self, 'broker_execution', False):
@@ -776,12 +859,7 @@ class Workspace:
             self._schedule_recovery('通道已可用，正在恢復訂閱與帳務', immediate=True)
             self._recover_tick()
         elif path == '/api/cancel':
-            key = body['order']
-            if key not in self.venue:
-                raise ValueError('查無本輪委託')
-            # External cancellation intentionally reaches the core's manual-review policy.
-            self._cancel(key)
-            self._drain()
+            return self.cancel_paper(body)
         elif path == '/api/finish':
             row = self.venue[body['order']]
             row['held'] = False
@@ -800,7 +878,7 @@ class Workspace:
     def _snapshot(self, state):
         cfg = dict(state['config'], limit_guard_ticks=guard_ticks(state['config']),
                    exit_reprice_seconds=exit_reprice_seconds(state['config']))
-        fee, tax, borrow = D(cfg['fee']), D(cfg['tax']), D(cfg['borrow'])
+        fee, borrow = D(cfg['fee']), D(cfg['borrow'])
         exits_by_unit = {}
         for row in self.venue.values():
             if row['command']['purpose'] != 'ENTRY':
@@ -812,6 +890,7 @@ class Workspace:
             if u.get('simulated_exit'):
                 continue
             position = u['opened'] - u['closed']
+            tax = sell_tax(cfg, u['symbol'], state['day'])
             unit_average = average(u)
             last = D(self.quotes.get(u['symbol'], {}).get('last', str(unit_average)))
             sign = 1 if u['side'] == 'LONG' else -1
@@ -831,7 +910,8 @@ class Workspace:
             net_unrealized = unrealized - (unit_average + last) * position * fee
             net_unrealized -= (last if sign == 1 else unit_average) * position * tax
             net_unrealized -= unit_average * position * borrow if sign == -1 else 0
-            units.append({**u, 'name': CATALOG.get(u['symbol'], (u['symbol'],))[0],
+            units.append({**u, 'name': self.contracts.get(u['symbol'], {}).get('name', u['symbol']),
+                          'sell_tax': str(tax),
                           'position': position, 'average': str(unit_average), 'last': str(last),
                           'unrealized': str(net_unrealized), 'unrealized_gross': str(unrealized),
                           'realized': str(realized) if realized is not None else None,
@@ -845,10 +925,11 @@ class Workspace:
             if order['terminal'] and order['filled'] != order['terminal_filled']:
                 status = 'WAIT_FILL_DETAILS'
             orders.append(dict(id=key, **order, symbol=cmd.get('symbol'), side=cmd.get('side'),
+                               created_at=cmd.get('at'),
                                **({'paper_fill': True} if cmd.get('paper_fill') else {}),
                                price=cmd.get('price'), price_type=cmd.get('price_type', 'LMT'),
                                exit_trigger=cmd.get('exit_trigger'), tif=cmd.get('tif'), status=status))
-        quotes = [dict(symbol=symbol, name=CATALOG.get(symbol, (symbol,))[0], **q,
+        quotes = [dict(symbol=symbol, name=self.contracts.get(symbol, {}).get('name', symbol), **q,
                        fresh=self.online and symbol in self.fresh_symbols and 0 <= (self.clock - datetime.fromisoformat(q['at'])).total_seconds() <= cfg['stale_seconds'])
                   for symbol, q in self.quotes.items()]
         market = {quote['symbol']: quote for quote in quotes if D(quote['last']) > 0}
@@ -856,9 +937,14 @@ class Workspace:
         priced = held & market.keys()
         marked = sum((D(unit['unrealized']) for unit in units
                       if unit['position'] > 0 and unit['symbol'] in priced), D(0))
-        return dict(run_id=self.run_id, recovered=self.recovered, mode='offline',
+        # Show the same net-price rounding as the position engine in the parameter guide.
+        example_tp, example_sl = targets(D('100'), 'LONG', cfg, D('90'), D('110'), self.clock.date(), symbol='2330')
+        return dict(run_id=self.run_id, recovered=self.recovered, mode='offline', ledger_day=state.get('day'),
+                    target_example=dict(tp=str(example_tp), sl=str(example_sl)),
                      symbol_holds=dict(state.get('symbol_holds', {})),
                     order_controls=list(state.get('order_controls', {}).values())[-50:],
+                    working_orders=[] if getattr(self, 'broker_execution', False)
+                    else working_rows(state, self.venue, self.run_id),
                     clock=self.clock.isoformat(), playing=self.playing, speed=self.speed,
                     cursor=self.cursor, total=len(self.source), source=self.source_kind,
                     source_fingerprint=self.source_fingerprint,
@@ -923,12 +1009,12 @@ class Workspace:
         # Archive completed reads. Exclude account identifiers and all order-control fields.
         if topic == 'working_review':
             keys = ('broker_id', 'symbol', 'side', 'quantity', 'filled', 'remaining',
-                    'price', 'price_type', 'tif', 'day', 'status', 'issue')
+                    'price', 'price_type', 'tif', 'day', 'status', 'issue', 'origin', 'purpose')
             data = {'orders': [{k: row[k] for k in keys if k in row} for row in view['orders']
                                if row.get('issue') or not row.get('terminal')]}
         else:
             keys = ('order_id', 'symbol', 'side', 'price', 'quantity', 'unit', 'condition',
-                    'tif', 'kind', 'day', 'at', 'sequence', 'code', 'message')
+                    'tif', 'kind', 'day', 'at', 'sequence', 'code', 'message', *REPORT_EVIDENCE)
             data = {kind: [{k: row[k] for k in keys if k in row} for row in view[kind]]
                     for kind in ('orders', 'fills')}
             data.update(order_count=view['order_count'], fill_count=view['fill_count'])

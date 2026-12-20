@@ -8,6 +8,15 @@ import threading
 from uuid import uuid4
 
 
+REPORT_EVIDENCE = ('cnt', 'cntn', 'price_flag')
+
+
+def display_reports(view):
+    """Keep recorder-only correlation fields out of both live and replay views."""
+    return {**view, **{key: [{k: v for k, v in row.items() if k not in REPORT_EVIDENCE}
+                             for row in view[key]] for key in ('orders', 'fills') if key in view}}
+
+
 class Recorder:
     def __init__(self, directory, run_id, *, capacity=8192):
         self.directory = Path(directory)
