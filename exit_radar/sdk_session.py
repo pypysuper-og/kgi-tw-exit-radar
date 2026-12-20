@@ -176,6 +176,7 @@ class SDKSession:
         self.market_order_status = {}
         self.last_regular_trades = {}
         self.timed_books = {}
+        self._feed_history = {}
         self.generation = 0
         self.dropped = 0
         self.interrupted = set()
@@ -296,29 +297,45 @@ class SDKSession:
         computer = datetime.now(TZ)
         received = self.market_now(computer)
         evidence = raw_exit_market(copied, received)
-        superseded = False
         book_update = (copied['data_type'] == 1 and copied['exchange'] in ('TWSE', 'OTC'))
-        if evidence or book_update:
-            with self.lock:
-                if generation != self.generation:
-                    return
-                if evidence:
-                    symbol = copied['symbol']
-                    at, phase = evidence
-                    prior = self.market_order_status.get(symbol)
-                    flags = quote_flags(copied)
-                    if (copied['data_type'] == 2 and flags and regular_match(flags)
-                            and match_volume(copied)):
-                        superseded = not self._remember_match(copied, generation, at, received)
-                    if (not prior or prior[0] != generation
-                            or accept_exit_phase(prior[1], prior[3], at, phase)):
-                        self.market_order_status[symbol] = (generation, at, phase == 'CONTINUOUS', phase)
-                    elif at < prior[1] or phase != prior[3]:
-                        superseded = True
-                if book_update:
-                    remember_exit_book(self.timed_books, copied, received)
-        self._event('quote', raw=copied, received_at=received.isoformat(), generation=generation,
-                    computer_received_at=computer.isoformat(), superseded_match=superseded)
+        with self.lock:
+            if generation != self.generation:
+                return
+            symbol = copied['symbol']
+            updates = {}
+            if evidence:
+                at, phase = evidence
+                matched, changed = self._observe_exit(copied, generation, at, received, phase)
+                updates['superseded_match'] = not matched
+                if changed:
+                    updates['exit_phase'] = (at.isoformat(), phase)
+            if book_update:
+                remember_exit_book(self.timed_books, copied, received)
+                # The ledger must consume the same ordered depth as dispatch.
+                updates['exit_book'] = dict(self.timed_books.get(symbol, {}))
+            self._event('quote', raw=copied, received_at=received.isoformat(), generation=generation,
+                        computer_received_at=computer.isoformat(), **updates)
+
+    def _observe_exit(self, raw, generation, at, received, phase):
+        """Record order before filtering. A new connection alone proves no new trade."""
+        symbol = raw['symbol']
+        prior = self.market_order_status.get(symbol)
+        changed = not prior or accept_exit_phase(prior[1], prior[3], at, phase)
+        compatible = changed or (at == prior[1] and phase == prior[3])
+        flags = quote_flags(raw)
+        matched = False
+        if raw['data_type'] == 2 and flags and regular_match(flags) and match_volume(raw):
+            # Even a blocked print is evidence against accepting a later replay.
+            advanced = self._remember_match(raw, generation if compatible else None, at, received)
+            matched = compatible and advanced
+        if not changed and not matched:
+            return False, False
+        # When disconnected, further restrictions at the old timestamp narrow
+        # the fence without certifying the market on this connection.
+        active = not prior or prior[0] == generation or at > prior[1] or matched
+        self.market_order_status[symbol] = (generation if active else None, at,
+                                            active and phase == 'CONTINUOUS', phase)
+        return matched, active and changed
 
     def _remember_match(self, raw, generation, at, received):
         """Order tied trades by cumulative volume, never by callback arrival."""
@@ -326,7 +343,7 @@ class SDKSession:
         price = Decimal(str(raw['close']))
         total = cumulative_volume(raw, match_volume(raw))
         recent = self.last_regular_trades.get(symbol)
-        if recent and recent[0] == generation:
+        if recent:
             if at < recent[1]:
                 return False
             if at == recent[1]:
@@ -334,11 +351,11 @@ class SDKSession:
                 if old_total and total and total < old_total:
                     return False
                 if not old_total or not total or total == old_total:
-                    # No proven new print. For the restricted sell threshold all
-                    # possible latest prices must qualify, so keep the lower one.
-                    if price < recent[2]:
-                        self.last_regular_trades[symbol] = (generation, at, price, received,
-                                                            total if old_total else None)
+                    # Missing sequence evidence makes the whole tie ambiguous,
+                    # in either price direction. Do not reactivate a retired trade.
+                    sequence = old_total if old_total and total else None
+                    self.last_regular_trades[symbol] = (recent[0], at, min(price, recent[2]),
+                                                        recent[3], sequence)
                     return False
         self.last_regular_trades[symbol] = (generation, at, price, received, total)
         return True
@@ -541,14 +558,30 @@ class SDKSession:
         values = {key: enum_name(getattr(event, key, '')) for key in fields}
         self._event('reports', generation=generation, report=values)
 
+    def _retire_quotes(self, symbol=None):
+        """Keep only negative ordering evidence, never a usable price or permission."""
+        for key in ([symbol] if symbol is not None else
+                    self.market_order_status.keys() | self.last_regular_trades.keys() | self.timed_books.keys()):
+            phase = self.market_order_status.get(key)
+            if phase:
+                self.market_order_status[key] = (None, phase[1], False, phase[3])
+            trade = self.last_regular_trades.get(key)
+            if trade:
+                total = trade[4] if len(trade) == 5 else None
+                self.last_regular_trades[key] = (None, trade[1], Decimal(0), trade[1], total)
+            book = self.timed_books.get(key)
+            if book:
+                self.timed_books[key] = dict(at=book['at'], regular=False)
+
     def _bind_quotes(self):
         self.etf_checks.clear()
         with self.lock:
             self.generation += 1
             self.interrupted.clear()
-            self.market_order_status.clear()
-            self.last_regular_trades.clear()
-            self.timed_books.clear()
+            self._retire_quotes()
+            owner = (self.environment, self.quote_identity, self.account_key)
+            self.market_order_status, self.last_regular_trades, self.timed_books = (
+                self._feed_history.setdefault(owner, ({}, {}, {})))
             self.subscription_keys = []
             self.quote_login_generation = None
             self.quote_subscription_failure = None
@@ -739,9 +772,7 @@ class SDKSession:
         self.watch.discard(symbol)
         self.removed_symbols.add(symbol)
         with self.lock:
-            self.market_order_status.pop(symbol, None)
-            self.last_regular_trades.pop(symbol, None)
-            self.timed_books.pop(symbol, None)
+            self._retire_quotes(symbol)
         try:
             self._subscriptions()
         except Exception:
@@ -1322,8 +1353,8 @@ class SDKSession:
         self.created_order_days.clear()
         self.watch.clear()
         with self.lock:
-            self.market_order_status.clear()
-            self.last_regular_trades.clear()
+            self._retire_quotes()
+            self.market_order_status, self.last_regular_trades, self.timed_books = {}, {}, {}
         self.subscription_keys.clear()
         self.quote_only = False
         self.quote_identity = None
@@ -1499,7 +1530,12 @@ def raw_trade(event, books, *, on_timestamp_rejection=None):
     if raw.get('exchange') not in ('TWSE', 'OTC'):
         return None
     if number(raw.get('data_type', -1)) == 1:
-        if symbol:
+        if symbol and 'exit_book' in event:
+            if event['exit_book']:
+                books[symbol] = dict(event['exit_book'])
+            else:
+                books.pop(symbol, None)
+        elif symbol:
             remember_exit_book(books, raw, received)
         return None
     at = raw_quote_time(raw, received)

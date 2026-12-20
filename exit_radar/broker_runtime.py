@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .trading_time import TZ
 from .market_clock import MarketClock
-from .sdk_session import (SDKSession, raw_trade, raw_exit_market, raw_quote_time, quote_flags,
+from .sdk_session import (SDKSession, raw_trade, raw_quote_time, quote_flags,
                           regular_match, match_volume, BoundaryError, ControlNotSent,
                           MarketExitDeferred, ShortSaleDeferred, TimedExitDeferred, contract_for_day)
 from .position_engine import (action_blocked, entry_cutoff, exit_reprice_seconds,
@@ -655,9 +655,10 @@ class BrokerRuntime:
             self.clock_task.cancel()
         if retry and session.intent:
             self.monitor_failure_since = self.monitor_failure_since or time.monotonic()
-        if session.status != 'unresponsive':
-            session.status = 'disconnected'
-        session.generation += 1
+        with session.lock:
+            if session.status != 'unresponsive':
+                session.status = 'disconnected'
+            session.generation += 1
         self.report_dirty = bool(session.account_key)
         self.books.clear()
         self.bad_quotes.clear()
@@ -1179,12 +1180,10 @@ class BrokerRuntime:
                 if work._apply_quote(row, **fields):
                     self.bad_quotes.discard(symbol)
                     receipt['consecutive_rejections'] = 0
-            elif symbol in work.contracts:
-                evidence = raw_exit_market(event['raw'], datetime.fromisoformat(event['received_at']))
-                if evidence:
-                    at, phase = evidence
-                    work._send('EXIT_MARKET', symbol=symbol, source_at=at.isoformat(), market_phase=phase)
-                    work._drain()
+            elif symbol in work.contracts and event.get('exit_phase'):
+                source_at, phase = event['exit_phase']
+                work._send('EXIT_MARKET', symbol=symbol, source_at=source_at, market_phase=phase)
+                work._drain()
         except (ArithmeticError, ValueError, TypeError) as error:
             if symbol not in self.bad_quotes:
                 self.bad_quotes.add(symbol)
