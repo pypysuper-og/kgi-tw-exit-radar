@@ -54,6 +54,20 @@ def ready_broker(home):
     return None
 
 
+def _activate_verified(target, final):
+    """Windows can hold a just-checked DLL open briefly after its process exits."""
+    delays = (0.25, 0.75, 2.0, 4.0)
+    for attempt in range(len(delays) + 1):
+        try:
+            target.rename(final)
+            return
+        except PermissionError as error:
+            if (getattr(error, 'winerror', None) not in (5, 32, 33)
+                    or attempt == len(delays) or final.exists()):
+                raise
+            time.sleep(delays[attempt])
+
+
 class BrokerSetup:
     def __init__(self, home, *, on_status=None):
         self.home = Path(home)
@@ -152,14 +166,19 @@ class BrokerSetup:
                         cwd=stage, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                         check=True, timeout=90, creationflags=subprocess.CREATE_NO_WINDOW,
                     )
+                phase = '寫入券商元件驗證結果'
                 (target / '.ready').touch(exist_ok=False)
                 final = self.store / ('sdk-' + uuid4().hex[:12])
-                target.rename(final)
+                phase = '啟用已驗證的券商元件'
+                self._set('preparing', phase + '…')
+                _activate_verified(target, final)
                 self._ready()
         except Exception as error:
             try:
                 with (self.home / 'broker-setup.log').open('a', encoding='utf-8') as log:
-                    log.write(f'{phase}: {type(error).__name__}\n')
+                    code = getattr(error, 'winerror', None)
+                    detail = f' (winerror={code})' if code is not None else ''
+                    log.write(f'{phase}: {type(error).__name__}{detail}\n')
             except OSError:
                 pass
             self._set('failed', f'{phase}未完成。請查看 broker-setup.log，確認後可重試。')
