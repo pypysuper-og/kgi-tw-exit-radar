@@ -324,10 +324,11 @@ class SDKSession:
         compatible = changed or (at == prior[1] and phase == prior[3])
         flags = quote_flags(raw)
         matched = False
-        if raw['data_type'] == 2 and flags and regular_match(flags) and match_volume(raw):
-            # Even a blocked print is evidence against accepting a later replay.
-            advanced = self._remember_match(raw, generation if compatible else None, at, received)
-            matched = compatible and advanced
+        if raw['data_type'] == 2 and flags and non_indicative_match(flags) and match_volume(raw):
+            # A trading restriction can prevent use of an actual print without
+            # erasing its sequence. Indicative quotes never establish this order.
+            usable = compatible and regular_match(flags)
+            matched = self._remember_match(raw, generation if usable else None, at, received)
         if not changed and not matched:
             return False, False
         # When disconnected, further restrictions at the old timestamp narrow
@@ -340,8 +341,8 @@ class SDKSession:
     def _remember_match(self, raw, generation, at, received):
         """Order tied trades by cumulative volume, never by callback arrival."""
         symbol = raw['symbol']
-        price = Decimal(str(raw['close']))
         total = cumulative_volume(raw, match_volume(raw))
+        price = Decimal(str(raw['close'])) if generation is not None else None
         recent = self.last_regular_trades.get(symbol)
         if recent:
             if at < recent[1]:
@@ -354,9 +355,13 @@ class SDKSession:
                     # Missing sequence evidence makes the whole tie ambiguous,
                     # in either price direction. Do not reactivate a retired trade.
                     sequence = old_total if old_total and total else None
-                    self.last_regular_trades[symbol] = (recent[0], at, min(price, recent[2]),
-                                                        recent[3], sequence)
+                    floor = min(price, recent[2]) if price is not None else recent[2]
+                    self.last_regular_trades[symbol] = (recent[0], at, floor, recent[3], sequence)
                     return False
+        if generation is None:
+            # A watermark only. No executable price or short-sale proof.
+            self.last_regular_trades[symbol] = (None, at, Decimal(0), at, total)
+            return False
         self.last_regular_trades[symbol] = (generation, at, price, received, total)
         return True
 
@@ -1418,9 +1423,13 @@ def quote_flags(raw):
     return None
 
 
+def non_indicative_match(flags):
+    simtrade, status, _ = flags
+    return simtrade == 0 and not (status & 128)
+
+
 def regular_match(flags):
-    simtrade, status, trend = flags
-    return simtrade == 0 and not (status & 128) and not (trend & 3)
+    return non_indicative_match(flags) and not (flags[2] & 3)
 
 
 def match_volume(raw):
