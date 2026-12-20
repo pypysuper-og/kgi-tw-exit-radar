@@ -109,23 +109,36 @@ def targets(cost, side, cfg, low, high, day=None, *, symbol=None):
             clamp(align(raw_sl, side == 'SHORT', day, symbol=symbol), low, high))
 
 
-def timed_best_price(book, side, now, max_age, low, high, *, symbol=None):
-    """Return a valid contra-side price from an independently timed order book."""
+def current_book(book, now, max_age):
+    """Use transport delay at receipt. Silence after a valid book is not a feed failure."""
     if not book:
+        return False
+    try:
+        at = datetime.fromisoformat(book['at'])
+        phase = datetime.fromisoformat(book.get('phase_at', book['at']))
+        # Snapshots without an independent receipt are assessed when first read.
+        received = datetime.fromisoformat(book['received_at']) if book.get('received_at') else now
+        return (book.get('regular', True)
+                and at.astimezone(now.tzinfo).date() == phase.astimezone(now.tzinfo).date() == now.date()
+                and phase <= now and at <= now
+                and 0 <= (received - at).total_seconds() <= max_age)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def timed_best_price(book, side, now, max_age, low, high, *, symbol=None):
+    """Select a valid contra-side limit at the time of a new pricing decision."""
+    if not current_book(book, now, max_age):
         return None
     field = 'ask' if side == 'LONG' else 'bid'
     try:
-        at = datetime.fromisoformat(book['at'])
         price = decimal(book[field])
-        if (at.astimezone(now.tzinfo).date() == now.date()
-                and 0 <= (now - at).total_seconds() <= max_age
-                and book[field + '_shares'] > 0 and D(low) <= price <= D(high)
+        if (book[field + '_shares'] > 0 and D(low) <= price <= D(high)
                 and align(price, True, now.date(), symbol=symbol) == price):
             return price
     except (ArithmeticError, KeyError, TypeError, ValueError):
         return None
     return None
-
 
 DEFAULT_GUARD_TICKS = 3
 

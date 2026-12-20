@@ -141,8 +141,7 @@ def short_sale_wait(state, unit, now):
     if short_sale_limit(reference, now.date(), symbol=unit['symbol']) > Decimal(unit['high']):
         return True
     at = stamp(quote['at'])
-    valid = (stamp(restriction['since']) < at
-             and 0 <= (now - at).total_seconds() <= state['config']['stale_seconds']
+    valid = (stamp(restriction['since']) < at <= now and at.date() == now.date()
              and Decimal(quote['last']) >= Decimal(reference))
     return not valid
 
@@ -316,7 +315,7 @@ class _EventTransition:
         for order_id in entries(unit):
             self._request_cancel(order_id, reason)
 
-    def _create_order(self, unit, purpose, shares, price, *, stage=None):
+    def _create_order(self, unit, purpose, shares, price, *, stage=None, basis=None):
         if shares <= 0 or self._blocked(unit):
             return
         entry = purpose == 'ENTRY'
@@ -333,8 +332,9 @@ class _EventTransition:
                               short_sale_trade_at=self.book['quotes'][symbol]['at'],
                               quote_max_age=self.config['stale_seconds'])
         if purpose == 'STOP_ROD':
-            extras['quote_at'] = self.book['quotes'][symbol]['at']
-            extras['quote_max_age'] = self.config['stale_seconds']
+            extras['quote_at'] = basis['at']
+            if basis.get('depth_at'):
+                extras['quote_depth_at'] = basis['depth_at']
         if purpose == 'TIMED_ROD':
             extras['quote_max_age'] = self.config['stale_seconds']
         if stage:
@@ -382,8 +382,7 @@ class _EventTransition:
         observation = self.book.get('exit_market', {}).get(symbol)
         if observation is None:
             return 'UNKNOWN'
-        return observed_exit_phase(observation['phase'], stamp(observation['at']),
-                                   self.now, self.config['stale_seconds'])
+        return observed_exit_phase(observation['phase'], stamp(observation['at']), self.now)
 
     def _best_exit_price(self, unit):
         depth = self.event.get('timed_depth', {}) if self.live_prices else self.book['quotes']
@@ -564,19 +563,29 @@ class _EventTransition:
             unit.pop('take_profit_trigger', None)
             unit['state'] = 'EXIT_WATCH'
 
-    def _start_stop_limit(self, unit, shares, lower, upper, extreme):
-        quote = self.book['quotes'].get(unit['symbol'])
-        if not quote or not self._fresh(stamp(quote['at'])):
-            if self.live_prices:
-                unit['state'] = 'WAIT_EXIT_QUOTE'
-            else:
-                self._hold('掃單缺少新鮮行情，等待重新對帳／行情')
-            return
+    def _sweep_basis(self, unit, quote):
+        # Only use the contra side that actually priced the decision.
+        field = 'ask' if unit['side'] == 'SHORT' else 'bid'
+        depth_at = quote.get('depth_at')
+        if (Decimal(quote[field]) > 0 and quote[field + '_shares'] > 0
+                and (not depth_at or self._fresh(stamp(depth_at)))):
+            return dict(at=quote['at'], base=quote[field], depth_at=depth_at)
+        return dict(at=quote['at'], base=quote['last'])
 
+    def _start_stop_limit(self, unit, shares, lower, upper, extreme):
+        basis = unit.pop('stop_basis', None)
+        if not basis:
+            quote = self.book['quotes'].get(unit['symbol'])
+            if (not quote or stamp(quote['at']).date() != self.day or stamp(quote['at']) > self.now
+                    or not self.live_prices and not self._fresh(stamp(quote['at']))):
+                if self.live_prices:
+                    unit['state'] = 'WAIT_EXIT_QUOTE'
+                else:
+                    self._hold('掃單缺少新鮮行情，等待重新對帳／行情')
+                return
+            basis = self._sweep_basis(unit, quote)
         is_short = unit['side'] == 'SHORT'
-        base = Decimal(quote['ask' if is_short else 'bid'])
-        if base <= 0:
-            base = Decimal(quote['last'])
+        base = Decimal(basis['base'])
         if base <= 0:
             base = extreme
         base = clamp(align(base, is_short, self.day, symbol=unit['symbol']), lower, upper)
@@ -585,7 +594,7 @@ class _EventTransition:
             price = move(base, steps, self.day, symbol=unit['symbol'])
         except ValueError:
             price = extreme
-        self._create_order(unit, 'STOP_ROD', shares, clamp(price, lower, upper))
+        self._create_order(unit, 'STOP_ROD', shares, clamp(price, lower, upper), basis=basis)
         unit.update(dirty=False, state='STOP_ROD_PENDING')
 
     def _fresh(self, timestamp):
@@ -763,6 +772,10 @@ class _EventTransition:
         self.book.update(contracts=packet['contracts'], disposal=packet['disposal'])
         if opening:
             self.book.update(phase='RECONCILE', frozen=True, ready=True, exit_market={})
+            if self.live_prices:
+                self.book['quotes'] = {}
+                for unit in self.units.values():
+                    unit.pop('stop_basis', None)
             self._propose('RECONCILE_REQUIRED')
 
     def _enter(self):
@@ -1043,6 +1056,8 @@ class _EventTransition:
 
         fields = ('last', 'bid', 'ask', 'trade_shares', 'bid_shares', 'ask_shares')
         quote = {name: incoming[name] for name in fields}
+        if incoming.get('depth_at'):
+            quote['depth_at'] = incoming['depth_at']
         reported_market_order = incoming.get('market_order_allowed', not self.live_prices)
         allowed = reported_market_order is True and quote['trade_shares'] > 0 and Decimal(quote['last']) > 0
         quote.update(at=timestamp.isoformat(), recorded_at=incoming.get('recorded_at', incoming['at']),
@@ -1098,6 +1113,9 @@ class _EventTransition:
             return
         stop_crossed = last <= stop if is_long else last >= stop
         if stop_crossed:
+            if self.live_prices and not self.simulation:
+                # Preserve the trigger's basis while an earlier order settles.
+                unit['stop_basis'] = self._sweep_basis(unit, quote)
             unit['exit_trigger'] = {
                 'reason': 'NET_STOP', 'trade_at': quote['at'], 'price': str(last), 'guard': unit['sl'],
             }
@@ -1125,6 +1143,8 @@ class _EventTransition:
         self._reconnect(1)
         if self.live_prices:
             self.book.update(quotes={}, exit_market={})
+            for unit in self.units.values():
+                unit.pop('stop_basis', None)
         self._alert('斷線凍結：未知結果委託不得重送')
 
     def _on_health(self):

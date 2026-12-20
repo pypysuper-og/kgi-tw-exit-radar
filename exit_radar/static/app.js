@@ -393,14 +393,17 @@ function renderQuoteFeed(markets,held){
   const monitored=monitorState(state.broker);
   const count=[...held].filter(symbol=>markets.get(symbol)?.fresh).length;
   const pendingPositions=accountMode()&&Object.keys(state.symbol_holds||{}).length>0;
-  const positionStatus=held.size?'持倉有可用成交 '+count+' / '+held.size+' 檔':
+  const positionStatus=held.size?'持倉近期有成交 '+count+' / '+held.size+' 檔':
     pendingPositions||(state.broker?.startup_mode==='broker'&&!monitored.active)?'持倉待核對':'目前無持倉';
   const brokerStatus=state.broker?.status;
   const connection=['connected','quote_only'].includes(brokerStatus)?'券商已連線':
     brokerStatus==='reconnecting'||feed?.connection==='recovering'?'券商連線恢復中':'券商尚未連線';
   const label=connection+' · '+positionStatus;
   available.hidden=!live;
-  if(available.textContent!==label){available.textContent=label;available.title=label}
+  if(available.textContent!==label){
+    available.textContent=label;
+    available.title=label+'。成交時間、最後收包與行情通道狀態請看系統訊息。沒有新成交不代表斷線。';
+  }
 
   const clock=live&&state.broker.market_clock,info=DeskGuide.clockInfo(clock),clockButton=$('market-clock');
   clockButton.hidden=!clock;

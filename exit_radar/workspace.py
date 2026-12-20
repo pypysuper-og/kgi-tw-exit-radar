@@ -273,7 +273,11 @@ class Workspace:
             event['live_quotes'] = True
             reader = getattr(self, 'read_timed_depth', None)
             if reader and self.online and not simulate_exits and self.clock.time() < CLOSING_START:
-                force = closing_intent(self.clock.time(), state['config']) == 'FORCE'
+                config = state['config']
+                if kind == 'SCHEDULE' and fields.get('evaluate'):
+                    # An earlier cutoff can make this very event the first eligible one.
+                    config = config | fields['schedule']
+                force = closing_intent(self.clock.time(), config) == 'FORCE'
                 symbols = {u['symbol'] for u in state['units'].values()
                            if u['opened'] > u['closed'] and (force or u['intent'] == 'FORCE')}
                 if symbols:

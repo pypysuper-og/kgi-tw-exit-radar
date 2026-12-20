@@ -8,14 +8,11 @@ PRICE_TYPES = ('LMT', 'MKT', 'LimitUp', 'LimitDown', 'Reference')
 TIME_IN_FORCE = ('ROD', 'IOC', 'FOK')
 
 
-def observed_exit_phase(phase, observed, now, stale_seconds):
-    age = (now - observed).total_seconds()
-    if observed.date() != now.date() or age < 0 or phase == 'UNKNOWN':
+def observed_exit_phase(phase, observed, now):
+    """A quiet symbol does not change the exchange's last confirmed trading mode."""
+    if observed.date() != now.date() or observed > now:
         return 'UNKNOWN'
-    # 限價 ROD 在逐筆與緩撮皆可使用。成交稀疏時只撤回較嚴格的市價／IOC 許可。
-    if phase == 'CONTINUOUS' and age <= stale_seconds:
-        return 'CONTINUOUS'
-    return 'LIMIT_ROD'
+    return phase if phase in ('CONTINUOUS', 'LIMIT_ROD') else 'UNKNOWN'
 
 
 def contract_for_day(contract, day, *, exit_only=False):

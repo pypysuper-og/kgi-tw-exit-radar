@@ -177,6 +177,7 @@ class SDKSession:
         self.timed_books = {}
         self.generation = 0
         self.dropped = 0
+        self.interrupted = set()
         self.call_started = None
         self.call_limit = 90
         self.io_lock = asyncio.Lock()
@@ -251,12 +252,27 @@ class SDKSession:
                         elapsed_seconds=round(time.monotonic()-self.attempt_started, 1)
                         if self.attempt_started and self.status in ('logging_in', 'selecting_account', 'reconnecting') else None)
 
+    def note_gap(self, generation):
+        with self.lock:
+            if generation == self.generation:
+                self.interrupted.add('gap')
+                self.dropped += 1
+
     def _event(self, kind, **fields):
-        try:
-            generation = fields.pop('generation', self.generation)
-            self.events.put_nowait(dict(kind=kind, generation=generation, **fields))
-        except Full:
-            self.dropped += 1
+        generation = fields.pop('generation', self.generation)
+        # Revoke the affected channel immediately, even when the ledger is
+        # waiting for inventory or reports and has not drained this event yet.
+        with self.lock:
+            if generation != self.generation:
+                return
+            if kind == 'disconnect':
+                channel = fields.get('channel', 'trade')
+                if channel != 'quote' or self.watch:
+                    self.interrupted.add(channel)
+            try:
+                self.events.put_nowait(dict(kind=kind, generation=generation, **fields))
+            except Full:
+                self.note_gap(generation)
 
     def market_now(self, local=None):
         local = local or datetime.now(TZ)
@@ -280,7 +296,8 @@ class SDKSession:
         received = self.market_now(computer)
         evidence = raw_exit_market(copied, received)
         book = raw_timed_book(copied, received)
-        if evidence or book:
+        book_update = (copied['data_type'] == 1 and copied['exchange'] in ('TWSE', 'OTC'))
+        if evidence or book_update:
             with self.lock:
                 if generation != self.generation:
                     return
@@ -294,11 +311,20 @@ class SDKSession:
                             and match_volume(copied)):
                         recent = self.last_regular_trades.get(copied['symbol'])
                         if not recent or recent[0] != generation or at >= recent[1]:
-                            self.last_regular_trades[copied['symbol']] = (generation, at, Decimal(str(copied['close'])))
-                if book:
-                    last = self.timed_books.get(copied['symbol'])
-                    if not last or book['at'] >= last['at']:
-                        self.timed_books[copied['symbol']] = book
+                            self.last_regular_trades[copied['symbol']] = (
+                                generation, at, Decimal(str(copied['close'])), received)
+                if book_update:
+                    symbol = copied['symbol']
+                    last = self.timed_books.get(symbol)
+                    if book:
+                        if not last or book['at'] >= last['at']:
+                            self.timed_books[symbol] = book
+                    elif last:
+                        # A later unusable update supersedes the prior level.
+                        # Silence, or an older packet arriving late, does not.
+                        source = raw_quote_time(copied, received)
+                        if not source or source >= datetime.fromisoformat(last['at']):
+                            self.timed_books.pop(symbol, None)
         self._event('quote', raw=copied, received_at=received.isoformat(), generation=generation,
                     computer_received_at=computer.isoformat())
 
@@ -312,7 +338,7 @@ class SDKSession:
                 book = self.timed_books.get(symbol)
                 if (status and status[0] == generation and status[3] == 'CONTINUOUS' and book
                         and book['regular'] and datetime.fromisoformat(book['at']).date() == status[1].date()):
-                    result[symbol] = book.copy()
+                    result[symbol] = dict(book, phase_at=status[1].isoformat())
             return result
 
     def _quote_event(self, event, generation):
@@ -501,9 +527,10 @@ class SDKSession:
         self._event('reports', generation=generation, report=values)
 
     def _bind_quotes(self):
-        self.generation += 1
         self.etf_checks.clear()
         with self.lock:
+            self.generation += 1
+            self.interrupted.clear()
             self.market_order_status.clear()
             self.last_regular_trades.clear()
             self.timed_books.clear()
@@ -899,7 +926,9 @@ class SDKSession:
             raise ControlNotSent('在途委託只提供撤單')
         return row
 
-    def _assert_writable(self):
+    def _assert_writable(self, *, needs_feed=False):
+        if 'trade' in self.interrupted or 'gap' in self.interrupted or needs_feed and 'quote' in self.interrupted:
+            raise ControlNotSent('通道已中斷或接收佇列有缺口，等待重新連線與核對')
         if self.read_only:
             self.blocked_mutations += 1
             raise ControlNotSent('本次為唯讀驗證；禁止送單、改單及撤單')
@@ -984,8 +1013,28 @@ class SDKSession:
                     order_count=len(orders), fill_count=len(fills), row_limit=1000,
                     source='SDK 目前保存的券商回報；讀取時間不等於回報發生時間')
 
+    @staticmethod
+    def _short_reference(reports, symbol, day, planned):
+        refs = [Decimal(row['short_sale_reference']) for row in reports['order_rows']
+                if row.get('short_sale_reference') and str(row.get('TradeDate')) == day
+                and str(row.get('StockID')) == symbol]
+        if planned:
+            refs.append(Decimal(planned))
+        return max(refs, default=None)
+
+    @staticmethod
+    def _short_trade_valid(trade, generation, proof, reference, now, max_age):
+        if not trade or len(trade) != 4 or trade[0] != generation or not proof:
+            return False
+        witnessed = datetime.fromisoformat(proof)
+        received = trade[3]
+        return (witnessed.date() == trade[1].date() == now.date()
+                and witnessed <= trade[1] <= now
+                and 0 <= (received - trade[1]).total_seconds() <= max_age
+                and trade[2] >= reference)
+
     def _create(self, cmd, known_inventory, expected_inventory, connection, owned_orders, prior_imports=None):
-        self._assert_writable()
+        self._assert_writable(needs_feed=True)
         # Re-query immediately at the effect boundary. The book does not own other apps' orders.
         if self.status != 'connected' or connection != (self.generation, self.account_key):
             raise ControlNotSent('券商連線未恢復，未送出委託')
@@ -997,8 +1046,6 @@ class SDKSession:
         book = position_key(symbol, credit=credit)
         timed = cmd['exit_stage'] if cmd.get('exit_stage') in ('FORCE', 'CLOSING') else None
         protective = not timed and cmd['purpose'] in ('STOP_ROD', 'MARKET_ROD', 'EXTREME')
-        if protective:
-            self._check_exit_market(cmd, connection)
         try:
             contract = self._contracts(() if entering else (symbol,)).get(symbol)
         except Exception:
@@ -1057,14 +1104,10 @@ class SDKSession:
             raise ControlNotSent('委託價格超出當日漲跌停範圍，沒有送出委託')
         short_reference = None
         if not entering and cmd['order_cond'] == 'SHORT_DayTrade':
-            refs = [Decimal(row['short_sale_reference']) for row in reports.get('order_rows', [])
-                    if row.get('short_sale_reference') and str(row.get('TradeDate')) == day
-                    and str(row.get('StockID')) == symbol]
-            if cmd.get('short_sale_reference'):
-                refs.append(Decimal(cmd['short_sale_reference']))
-            short_reference = max(refs, default=None)
+            short_reference = self._short_reference(reports, symbol, day, cmd.get('short_sale_reference'))
         sell_minimum = short_sale_limit(short_reference, trade_date, symbol=symbol) if short_reference else None
-        if short_reference and (not cmd.get('short_sale_trade_at') or price_type != 'LMT'
+        if short_reference and (not cmd.get('short_sale_trade_at') or not cmd.get('short_sale_reference')
+                                or price_type != 'LMT'
                                 or Decimal(cmd['short_sale_reference']) < short_reference
                                 or Decimal(cmd['price']) < sell_minimum):
             raise ShortSaleDeferred(str(short_reference))
@@ -1074,63 +1117,53 @@ class SDKSession:
             time_in_force=getattr(self.sdk.TimeInForce, cmd['tif']),
             order_cond=getattr(self.sdk.OrderCond, cmd['order_cond']),
             odd_lot=self.sdk.OddLot.Common, name=cmd['sdk_name'])
-        if self.status != 'connected' or connection != (self.generation, self.account_key):
-            raise ControlNotSent('送出前連線或帳號已變更，沒有送出委託')
-        now = self.market_now()
-        clock = now.time()
-        if clock >= MARKET_CLOSE:
-            if timed:
-                raise TimedExitDeferred('已過普通交易收盤時段，限定時間出場單尚未送出')
-            raise ControlNotSent('已超過一般盤送單時間，沒有送出委託')
-        if protective:
-            self._check_exit_market(cmd, connection, now)
-        if clock >= market_time(13, 25) and (price_type != 'LMT' or cmd['tif'] != 'ROD'):
-            raise ControlNotSent('收盤集合競價只接受限價 ROD，沒有送出委託')
-        if cmd['purpose'] == 'STOP_ROD' and not 0 <= (
-                now - datetime.fromisoformat(cmd['quote_at'])).total_seconds() <= cmd['quote_max_age']:
-            raise MarketExitDeferred('UNKNOWN', now)
-        if timed == 'FORCE':
-            book = self.timed_depth(connection[0], [symbol]).get(symbol)
-            best = timed_best_price(book, side, now, cmd['quote_max_age'], contract['low'], contract['high'], symbol=symbol)
-            if best is not None and sell_minimum:
-                best = max(best, sell_minimum)
-            if clock >= CLOSING_START or best != Decimal(cmd['price']):
-                raise TimedExitDeferred('出場時段或最佳一檔已變更，原單尚未送出')
-        elif timed == 'CLOSING':
-            limit = Decimal(contract['high' if side == 'LONG' else 'low'])
-            if sell_minimum:
-                limit = max(limit, sell_minimum)
-            if clock < CLOSING_START:
-                raise TimedExitDeferred('尚未進入最後一盤，原單尚未送出')
-            if limit != Decimal(cmd['price']):
-                raise ControlNotSent('當日停板價已變更，須核對後再補掛')
-        if short_reference:
+        # Quantity, account and eligibility can change during the broker reads.
+        # Preserve the chosen limit. Only another pricing decision may change it.
+        with self.lock:
+            depth = self.timed_depth(connection[0], [symbol]).get(symbol) if timed == 'FORCE' else None
+            status = self.market_order_status.get(symbol) if protective else None
+            recent = self.last_regular_trades.get(symbol) if short_reference else None
             now = self.market_now()
-            with self.lock:
-                trade = self.last_regular_trades.get(symbol)
-            if (not trade or trade[0] != connection[0]
-                    or trade[1] < datetime.fromisoformat(cmd['short_sale_trade_at'])
-                    or not 0 <= (now - trade[1]).total_seconds() <= cmd['quote_max_age']
-                    or trade[2] < short_reference):
+            clock = now.time()
+            if self.status != 'connected' or connection != (self.generation, self.account_key):
+                raise ControlNotSent('送出前連線或帳號已變更，沒有送出委託')
+            if clock >= MARKET_CLOSE:
+                if timed:
+                    raise TimedExitDeferred('已過普通交易收盤時段，限定時間出場單尚未送出')
+                raise ControlNotSent('已超過一般盤送單時間，沒有送出委託')
+            if protective:
+                self._check_exit_market(cmd, connection, now, status)
+            if now.date() != trade_date or cmd.get('trade_day') != trade_date.isoformat():
+                raise ControlNotSent('送出前交易日已變更，沒有送出委託')
+            if clock >= CLOSING_START and (price_type != 'LMT' or cmd['tif'] != 'ROD'):
+                raise ControlNotSent('收盤集合競價只接受限價 ROD，沒有送出委託')
+            if short_reference and not self._short_trade_valid(
+                    recent, connection[0], cmd.get('short_sale_trade_at'), short_reference,
+                    now, cmd['quote_max_age']):
                 raise ShortSaleDeferred(str(short_reference))
-        # Inventory, reports and the last quote read may cross a schedule boundary.
-        # The active ledger supplies the day and cutoffs, never the browser request.
-        now = self.market_now()
-        clock = now.time()
-        if self.status != 'connected' or connection != (self.generation, self.account_key):
-            raise ControlNotSent('送出前連線或帳號已變更，沒有送出委託')
-        if now.date() != trade_date or cmd.get('trade_day') != trade_date.isoformat():
-            raise ControlNotSent('送出前交易日已變更，沒有送出委託')
-        if timed:
-            start, end = ((market_time.fromisoformat(cmd['schedule']['force']), CLOSING_START)
-                          if timed == 'FORCE' else (CLOSING_START, MARKET_CLOSE))
-            if not start <= clock < end:
-                raise TimedExitDeferred('限定時間出場已跨時段，原單尚未送出')
-        elif not MARKET_OPEN <= clock < (entry_cutoff(cmd['schedule']) if entering else MARKET_CLOSE):
-            raise ControlNotSent('送出前已不在適用交易時段，沒有送出委託')
-        if clock >= CLOSING_START and (price_type != 'LMT' or cmd['tif'] != 'ROD'):
-            raise ControlNotSent('收盤集合競價只接受限價 ROD，沒有送出委託')
-        self._assert_writable()
+            if timed == 'FORCE':
+                # A timed exit targets the contra side. A better price still
+                # crosses the original limit. A move beyond it invalidates this
+                # unsent proposal, never the intent or a broker working order.
+                best = timed_best_price(depth, side, now, cmd['quote_max_age'],
+                                        contract['low'], contract['high'], symbol=symbol)
+                if best is not None and sell_minimum:
+                    best = max(best, sell_minimum)
+                limit = Decimal(cmd['price'])
+                if (not market_time.fromisoformat(cmd['schedule']['force']) <= clock < CLOSING_START
+                        or best is None or (best > limit if side == 'LONG' else best < limit)):
+                    raise TimedExitDeferred('出場時段或最佳一檔已變更，原單尚未送出')
+            elif timed == 'CLOSING':
+                if clock < CLOSING_START:
+                    raise TimedExitDeferred('尚未進入最後一盤，原單尚未送出')
+                limit = Decimal(contract['high' if side == 'LONG' else 'low'])
+                if sell_minimum:
+                    limit = max(limit, sell_minimum)
+                if limit != Decimal(cmd['price']):
+                    raise ControlNotSent('當日停板價已變更，須核對後再補掛')
+            elif not MARKET_OPEN <= clock < (entry_cutoff(cmd['schedule']) if entering else MARKET_CLOSE):
+                raise ControlNotSent('送出前已不在適用交易時段，沒有送出委託')
+            self._assert_writable(needs_feed=True)
         trade = self.api.Order.create_order(**kwargs)
         order = getattr(trade, 'order', None)
         broker_id = getattr(order, 'order_id', None)
@@ -1140,21 +1173,26 @@ class SDKSession:
             self.created_order_days[(self.account_key, str(broker_id), cmd['sdk_name'])] = day
         return dict(broker_id=str(broker_id) if broker_id else None)
 
-    def _check_exit_market(self, cmd, connection, now=None):
-        now = now or self.market_now()
+    @staticmethod
+    def _check_exit_market(cmd, connection, now, status):
         clock = now.time()
         phase, at = 'UNKNOWN', now
-        if market_time(13, 25) <= clock < market_time(13, 30):
+        if CLOSING_START <= clock < MARKET_CLOSE:
             phase = 'LIMIT_ROD'
-        elif market_time(9) <= clock < market_time(13, 25):
-            with self.lock:
-                status = self.market_order_status.get(cmd['symbol'])
-            if status and status[0] == connection[0]:
-                at = status[1]
-                phase = observed_exit_phase(status[3], at, now, cmd.get('quote_max_age', 6))
+        elif MARKET_OPEN <= clock < CLOSING_START and status and status[0] == connection[0]:
+            at = status[1]
+            phase = observed_exit_phase(status[3], at, now)
         valid = phase == 'CONTINUOUS' or phase == 'LIMIT_ROD' and cmd['purpose'] == 'EXTREME'
         if not valid:
             raise MarketExitDeferred(phase, at)
+        if cmd['purpose'] == 'STOP_ROD':
+            # An accepted trigger has no second countdown during broker I/O.
+            # A reversed clock or a different day can invalidate the source.
+            observed = datetime.fromisoformat(cmd['quote_at'])
+            cited = datetime.fromisoformat(cmd.get('quote_depth_at', cmd['quote_at']))
+            if (observed.date() != now.date() or cited.date() != now.date()
+                    or not cited <= observed <= now):
+                raise MarketExitDeferred('UNKNOWN', now)
 
     def _cancel(self, broker_id, connection, expected=None, timed=None):
         self._assert_writable()
@@ -1162,7 +1200,12 @@ class SDKSession:
             raise ControlNotSent('券商連線或帳號已變更，沒有送出撤單')
         if not broker_id:
             raise BoundaryError('原委託單號尚未確認，不能猜測或重送')
-        view = self._working_orders()
+        short_exit = timed and (timed.get('short_sale_exit') or timed.get('short_sale_reference'))
+        if short_exit:
+            reports = self._reports()
+            view = self._working_orders(reports)
+        else:
+            view = self._working_orders()
         if expected:
             candidate = [row for row in view['orders'] if row['broker_id'] == broker_id]
             if len(candidate) != 1 or any(candidate[0].get(k) != v for k, v in expected.items()) or candidate[0].get('issue'):
@@ -1170,25 +1213,40 @@ class SDKSession:
         if any(row['broker_id'] == broker_id and row['day'] == view['day'] and row['terminal']
                and not row.get('issue') for row in view['orders']):
             return dict(ok=False)  # Reports can become terminal between planning and dispatch.
-        if self.status != 'connected' or connection != (self.generation, self.account_key):
-            raise ControlNotSent('券商連線或帳號已變更，沒有送出撤單')
-        if timed:
-            now = self.market_now()
-            if not self._cancel_in_window(now, expected['day'], timed):
-                return dict(ok=False, retained=True, same_price=None)
-            if timed['reason'] == 'TIMED_REPRICE':
-                row = candidate[0]
-                book = self.timed_depth(connection[0], [row['symbol']]).get(row['symbol'])
-                price = timed_best_price(book, timed['side'], now, timed['max_age'], timed['low'], timed['high'], symbol=row['symbol'])
-                if price is not None and timed.get('short_sale_reference'):
-                    price = max(price, short_sale_limit(timed['short_sale_reference'], now.date(), symbol=row['symbol']))
-                if not row.get('price') or price is None or price == Decimal(row['price']):
-                    return dict(ok=False, retained=True, same_price=str(price) if price is not None and row.get('price') else None)
-        if timed and not self._cancel_in_window(self.market_now(), expected['day'], timed):
-            return dict(ok=False, retained=True, same_price=None)
-        if self.status != 'connected' or connection != (self.generation, self.account_key):
-            raise ControlNotSent('券商連線或帳號已變更，沒有送出撤單')
-        self._assert_writable()
+        reference = None
+        if short_exit:
+            reference = self._short_reference(reports, expected['symbol'], expected['day'],
+                                              timed.get('short_sale_reference'))
+        with self.lock:
+            if timed:
+                symbol = expected['symbol']
+                reprice = timed['reason'] == 'TIMED_REPRICE'
+                depth = self.timed_depth(connection[0], [symbol]).get(symbol) if reprice else None
+                recent = self.last_regular_trades.get(symbol) if reference else None
+                now = self.market_now()
+                retained = dict(ok=False, retained=True, same_price=None)
+                if not self._cancel_in_window(now, expected['day'], timed):
+                    return retained
+                if reference:
+                    minimum = short_sale_limit(reference, now.date(), symbol=symbol)
+                    if (not timed.get('short_sale_reference')
+                            or Decimal(timed['short_sale_reference']) < reference
+                            or minimum > Decimal(timed['high'])
+                            or not self._short_trade_valid(recent, connection[0], timed.get('short_sale_trade_at'),
+                                                           reference, now, timed['max_age'])):
+                        return retained
+                if reprice:
+                    price = timed_best_price(depth, timed['side'], now, timed['max_age'],
+                                             timed['low'], timed['high'], symbol=symbol)
+                    if price is None or not candidate[0].get('price'):
+                        return retained
+                    if reference:
+                        price = max(price, minimum)
+                    if price == Decimal(candidate[0]['price']):
+                        return dict(retained, same_price=str(price))
+            if self.status != 'connected' or connection != (self.generation, self.account_key):
+                raise ControlNotSent('券商連線或帳號已變更，沒有送出撤單')
+            self._assert_writable(needs_feed=bool(timed))
         self.api.Order.cancel_order(broker_id)
         return dict(ok=True)  # Request accepted, not a terminal report.
 
@@ -1340,7 +1398,7 @@ def raw_timed_book(raw, received):
         return None
     flags = quote_flags(raw)
     regular = bool(flags and regular_match(flags) and flags[1] & 16)
-    book = dict(at=at.isoformat(), regular=regular)
+    book = dict(at=at.isoformat(), received_at=received.isoformat(), regular=regular)
     for side in ('bid', 'ask'):
         try:
             book[side] = str(decimal(str(raw[side + '_prices'][0])))
@@ -1355,10 +1413,21 @@ def raw_trade(event, books, *, on_timestamp_rejection=None):
     raw, received = event['raw'], datetime.fromisoformat(event['received_at'])
     symbol = str(raw.get('symbol', ''))
     at = raw_quote_time(raw, received)
-    if at is None or raw.get('exchange') not in ('TWSE', 'OTC'):
+    if raw.get('exchange') not in ('TWSE', 'OTC'):
+        return None
+    if at is None:
+        if number(raw.get('data_type', -1)) == 1:
+            books.pop(symbol, None)
         return None
     if number(raw.get('data_type', -1)) == 1:
-        books[symbol] = (at, raw)
+        # An invalid or empty update must not refresh the preceding price.
+        prior = books.get(symbol)
+        if not prior or at >= prior[0]:
+            book = raw_timed_book(raw, received)
+            if book and book['regular']:
+                books[symbol] = (at, book)
+            else:
+                books.pop(symbol, None)
         return None
     if number(raw.get('data_type', -1)) != 2:
         return None
@@ -1374,12 +1443,13 @@ def raw_trade(event, books, *, on_timestamp_rejection=None):
             on_timestamp_rejection('future' if age < 0 else 'stale')
         return None
     depth = books.get(symbol)
-    valid_depth = depth and 0 <= (at - depth[0]).total_seconds() <= 6
-    def level(key):
-        values = depth[1].get(key) if valid_depth else []
-        return values[0] if values else 0
-    return dict(symbol=symbol, at=at.isoformat(), price=str(raw['close']),
-                bid=str(level('bid_prices')), ask=str(level('ask_prices')),
-                bid_shares=number(level('bid_volumes')) * 1000,
-                 ask_shares=number(level('ask_volumes')) * 1000,
-                 trade_shares=volume * 1000, market_order_allowed=bool(flags[1] & 16))
+    book = {}
+    if depth and depth[0].date() == at.date() and 0 <= (at - depth[0]).total_seconds() <= 6:
+        book = depth[1]
+    row = dict(symbol=symbol, at=at.isoformat(), price=str(raw['close']),
+               bid=book.get('bid', '0'), ask=book.get('ask', '0'),
+               bid_shares=book.get('bid_shares', 0), ask_shares=book.get('ask_shares', 0),
+               trade_shares=volume * 1000, market_order_allowed=bool(flags[1] & 16))
+    if book:
+        row['depth_at'] = book['at']
+    return row

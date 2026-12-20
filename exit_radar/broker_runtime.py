@@ -978,9 +978,14 @@ class BrokerRuntime:
                                                   key=datetime.fromisoformat),
                                   interval=exit_reprice_seconds(config))
                 if reason == 'TIMED_REPRICE':
+                    timing.update(side=cmd['side'], max_age=config['stale_seconds'], low=unit['low'], high=unit['high'])
+                if (reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF')
+                        and unit.get('exit_cond') == 'SHORT_DayTrade'):
+                    timing.update(short_sale_exit=True, high=unit['high'], max_age=config['stale_seconds'])
                     restriction = short_sale_restriction(state, unit, work.clock)
-                    timing.update(side=cmd['side'], max_age=config['stale_seconds'], low=unit['low'], high=unit['high'],
-                                  short_sale_reference=restriction['reference'] if restriction else None)
+                    if restriction:
+                        timing.update(short_sale_reference=restriction['reference'],
+                                      short_sale_trade_at=state['quotes'][cmd['symbol']]['at'])
                 expected = dict(symbol=cmd['symbol'], side='B' if cmd['side'] == 'LONG' else 'S',
                                 day=state['day'].replace('-', ''))
                 if reason in ('TIMED_REPRICE', 'NO_FILL_REPRICE'):
@@ -1129,6 +1134,8 @@ class BrokerRuntime:
             row = raw_trade(event, self.books, on_timestamp_rejection=note_timestamp_rejection)
             if row and symbol in work.contracts:
                 fields = {k: row[k] for k in ('bid', 'ask', 'bid_shares', 'ask_shares', 'trade_shares')}
+                if 'depth_at' in row:
+                    fields['depth_at'] = row['depth_at']
                 if work._apply_quote(row, **fields):
                     self.bad_quotes.discard(symbol)
                     receipt['consecutive_rejections'] = 0
@@ -1167,7 +1174,7 @@ class BrokerRuntime:
                         try:
                             lanes.submit((event['raw']['symbol'], event['raw']['exchange']), event)
                         except asyncio.QueueFull:
-                            session.dropped += 1
+                            session.note_gap(event['generation'])
                     elif event['kind'] == 'reports' and event['generation'] == session.generation:
                         if self._owns_live_feed(work, event['generation']):
                             work.recorder.emit('broker_order_event', event)

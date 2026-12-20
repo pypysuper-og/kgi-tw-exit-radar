@@ -59,6 +59,8 @@ def reduce(state, event):
         if event.get('clear_quotes'):
             prepared['quotes'] = {}
             prepared['exit_market'] = {}
+            for unit in prepared['units'].values():
+                unit.pop('stop_basis', None)
         return prepared, []
     if event['type'] == 'LOCAL_WITHDRAW':
         prepared = deepcopy(state)
