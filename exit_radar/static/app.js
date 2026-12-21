@@ -1,12 +1,12 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const states = {WAIT_ENTRY:'等待進場',ENTRY_PENDING:'進場待確認',EXTERNAL_RECONCILE:'成交已收 · 自動核對中',EXIT_WATCH:'等待停利／停損觸價',TP_PENDING:'停利限價已掛單',WAIT_EXIT_QUOTE:'等待有效行情',WAIT_MARKET_EXIT:'等待可用委託',STOP_ROD_PENDING:'停損限價已掛單',IOC_PENDING:'限價 IOC 出場中',MARKET_EXIT_PENDING:'市價 IOC 出場中',MARKET_ROD_PENDING:'市價 ROD 出場中',EXTREME_PENDING:'限價 ROD 出場中',MANUAL_REVIEW:'人工接手',CLOSE_REMAINDER:'收盤未平倉',CLOSED:'已了結'};
+const states = {SHORT_SALE_WAIT:'等待融券條件',WAIT_ENTRY:'等待進場',ENTRY_PENDING:'進場待確認',EXTERNAL_RECONCILE:'成交已收 · 自動核對中',EXIT_WATCH:'等待停利／停損觸價',TP_PENDING:'停利限價已掛單',WAIT_EXIT_QUOTE:'等待有效行情',WAIT_MARKET_EXIT:'等待可用委託',STOP_ROD_PENDING:'停損限價已掛單',IOC_PENDING:'限價 IOC 出場中',MARKET_EXIT_PENDING:'市價 IOC 出場中',MARKET_ROD_PENDING:'市價 ROD 出場中',EXTREME_PENDING:'限價 ROD 出場中',MANUAL_REVIEW:'人工接手',CLOSE_REMAINDER:'收盤未平倉',CLOSED:'已了結'};
 const orderStates = {WORKING:'委託中',PARTIAL:'部分成交',WAIT_ACK:'等待單號',CANCEL_PENDING:'撤單待確認',WAIT_FILL_DETAILS:'終態待成交明細',FILLED:'已成交',CANCELLED:'已取消',REJECTED:'已拒絕'};
 const purposes = {ENTRY:'進場',TP:'停利',STOP_ROD:'停損限價 ROD',IOC:'停損 IOC',MARKET_ROD:'市價 ROD 出場',EXTREME:'停板限價 ROD 出場'};
 const purposeText=order=>{
   if(order.paper_fill)return '指定價建倉';
   if(order.purpose==='TIMED_ROD')return '限定時間出場 · '+(order.side==='LONG'?'賣一':'買一')+'限價 ROD';
-  if(order.exit_stage==='CLOSING')return '最後一盤 · 停板限價 ROD';
+  if(order.exit_stage==='CLOSING')return order.short_sale_reference?'最後一盤 · 限空券賣 ROD':'最後一盤 · 停板限價 ROD';
   return order.exit_trigger?.reason==='LIMIT_GUARD'&&order.purpose==='IOC'?'停板保護 · 市價 IOC':(purposes[order.purpose]||order.purpose);
 };
 const timedExitStates={
@@ -17,7 +17,7 @@ const timedExitStates={
 };
 const positionType = u => ({CASH:'現股',CASH_SELLING:u.origin==='external'&&u.entry_order_class!=='9'?'現股':'現股先賣',MARGIN:'融資',MARGIN_DayTrade:'融資',SHORT_SELLING:'融券',SHORT_DayTrade:'融券'}[u.entry_cond]||'交易別待確認');
 const reportCondition = code => ({0:'現股',7:'當沖融資',8:'當沖融券',9:'現股先賣'}[code]||code||'—');
-const orderStatus = o => o.send_state==='not_sent'?'未送出 · 本機撤回':o.status==='WAIT_ACK'&&o.send_state==='queued'?'等待送出':orderStates[o.status]||o.status;
+const orderStatus = o => o.rejection_message?'委託失敗 · '+o.rejection_message:o.send_state==='not_sent'?'未送出 · 本機撤回':o.status==='WAIT_ACK'&&o.send_state==='queued'?'等待送出':orderStates[o.status]||o.status;
 function monitorState(broker){return broker?.monitoring||{status:'unverified',active:false,message:'尚未確認自動出場狀態，請重新開啟工作台',reason:'介面與監控引擎版本尚未一致，請重新開啟程式並確認帳號與帳務。',attempt:0,max_attempts:3}}
 const labels = {'/api/open':'送出進場委託','/api/reconcile':'核對委託與庫存','/api/reconnect':'恢復連線與核對','/api/disconnect':'中斷測試連線','/api/cancel':'撤銷剩餘委託','/api/finish':'處理剩餘成交','/api/control':'更新行情監控','/api/quote':'更新股票行情','/api/new':'建立新帳本','/api/import-csv':'驗證並匯入行情','/api/fault':'套用異常情境','/api/export':'匯出帳本'};
 const fmt = (n,d=0) => Number(n||0).toLocaleString('zh-TW',{maximumFractionDigits:d,minimumFractionDigits:d});
@@ -359,11 +359,27 @@ function positionQuote(symbol,market){
   return {hasPrice,fresh,rejected,note,price,at:tradeAt||'',
           label:hasPrice?(fresh?'成交價':'最後成交'):'',value:hasPrice?market.last:null};
 }
+function shortSaleText(u){
+  const rule=u.short_sale, limit=u.short_sale_restriction;
+  if(rule?.status==='BANNED')return '今日暫停融券賣出';
+  if(rule?.status==='UNKNOWN')return '融券限制待確認';
+  if(rule?.status==='FLOOR'&&!limit)return '限空 · 不得低於平盤 '+fmt(rule.reference,2);
+  if(limit){
+    const ref=fmt(limit.reference,2), min=fmt(u.short_sale_minimum??limit.reference,2);
+    return '限空 · 平盤 '+ref+' · 最低券賣 '+min;
+  }
+  return rule?.status==='FREE'?'允許平盤下券賣':'';
+}
 function exitStatus(unit,quote){
   if(monitorState(state.broker).status==='read_only')return state.symbol_holds?.[unit.symbol]?['出場暫停',state.symbol_holds[unit.symbol]]:['唯讀監控','本次禁止券商送單、改單及撤單'];
   if(state.broker?.startup_mode==='broker'&&!monitorState(state.broker).active)return ['出場暫停',monitorState(state.broker).message];
   const order=state.orders.find(o=>o.id===unit.exit);
   const detail=order?orderStatus(order):'等待規則觸發或補掛';
+  if(unit.create_conflict)return ['送單待核對','送單回報互相矛盾，暫停重送，請核對券商原單與成交明細'];
+  if(unit.exit_rejection&&unit.position>0){
+    const unsupported=unit.exit_rejection.includes('不支援此委託種類');
+    return [unsupported?'拒單 · 交易別不支援':'出場委託失敗',unit.exit_rejection+' · 已停止重送，請核對剩餘部位'];
+  }
   if(unit.intent==='MANUAL'&&unit.manual_scope_change&&unit.position>0)return ['加碼後需人工處理','停止監控後又有進場成交。合併部位未自動出場，請核對全部剩餘股數。'];
   if(unit.intent==='MANUAL')return unit.control_hold_id?['已停止自動出場','手動介入，仍會核對成交與餘額']:['人工接手',detail];
   if(unit.close_warned)return ['收盤仍有餘倉',detail];
@@ -372,10 +388,21 @@ function exitStatus(unit,quote){
       (unit.state==='CLOSING_RECONCILE'||order?.status==='WAIT_FILL_DETAILS')){
     return [timedExitStates.CLOSING_RECONCILE,[reason,detail].filter(Boolean).join(' · ')];
   }
-  if(reason)return ['出場暫停 · '+(reason.includes('商品')?'商品資料':!state.online?'連線':'核對'),reason+' · '+detail];
-  if(unit.short_sale_restriction?.waiting){
-    const reference=fmt(unit.short_sale_restriction.reference,2);
-    return ['出場暫停 · 限空','融券賣出受平盤限制，等待新成交達 '+reference+' 或以上再恢復洗價'+(order?' · '+detail:'')];
+  if(reason){
+    if(reason==='同商品原送單結果未明，成交歸屬待確認')
+      return ['送單待核對 · 已收到成交','原委託結果未明，先確認這筆成交屬於哪張單，暫停重送'];
+    const category=!state.online?'連線':reason.includes('送單結果未明')?'送單待核對':
+      reason.includes('商品資料')?'商品資料':'核對';
+    return ['出場暫停 · '+category,reason+' · '+detail];
+  }
+  const rule=unit.short_sale, limit=unit.short_sale_restriction;
+  if(rule?.status==='BANNED'||rule?.status==='UNKNOWN')
+    return [shortSaleText(unit),'暫停自動券賣，持續更新成交與部位'];
+  if(limit){
+    const ref=fmt(limit.reference,2), min=fmt(unit.short_sale_minimum??limit.reference,2);
+    if(limit.waiting)return ['限空 · 等待 '+ref,'新成交達 '+ref+' 或以上恢復洗價 · 最低券賣 '+min+(order?' · '+detail:'')+(limit.closing_allowed?' · 13:25 起核對後掛剩餘張數':'')];
+    if(unit.state==='CLOSING_ROD_PENDING')return ['尾盤券賣 '+min,'限價 ROD · '+detail];
+    if(unit.state==='EXIT_WATCH'&&quote.fresh)return ['限空 · 洗價中',shortSaleText(unit)+' · 持續監控停利與停損'];
   }
   if(timedExitStates[unit.state]){
     const price=order?.price==null?'':' · '+fmt(order.price,2);
@@ -600,12 +627,14 @@ function renderBroker(){
   }
   const contract=state.contracts?.[$('symbol').value];
   const longOption=$('side').querySelector('[value="LONG"]'),shortOption=$('side').querySelector('[value="SHORT"]');
-  const shortAllowed=!!contract?.entry_conditions?.SHORT?.includes(entryCondition('SHORT'));
+  const shortAllowed=!!contract?.entry_conditions?.SHORT?.includes(entryCondition('SHORT'))&&
+    !(creditEntry()&&['UNKNOWN','BANNED'].includes(contract?.short_sale?.status));
   longOption.textContent=creditEntry()?'做多 · 融資買進':'做多 · 現股買進';
   shortOption.textContent=creditEntry()?'做空 · 融券賣出':'做空 · 當沖先賣';
   shortOption.disabled=!shortAllowed;
   if(!shortAllowed)$('side').value='LONG';
   $('symbol-eligibility').textContent=contract?(contract.eligibility||'商品資格待確認')+
+    (creditEntry()&&contract.short_sale?' · '+shortSaleText({short_sale:contract.short_sale}):'')+
     (contract.product==='ETF'?' · ETF 每張 1,000 單位，未滿 50 元每檔 0.01 元，50 元起 0.05 元。':live?' · 實際交易仍依帳號權限':''):'';
   renderWatch();renderReports();
 }
@@ -848,7 +877,7 @@ function render(){
     node.querySelector('strong').textContent=u.symbol+' '+(u.side==='LONG'?'多':'空');
     node.querySelector('.bubble-name').textContent=u.name+' · '+positionType(u)+' · '+fmt(u.position/1000)+' 張';
     node.querySelector('.bubble-status').textContent=status;
-    node.title=reason;
+    node.title=[shortSaleText(u),reason].filter(Boolean).join(' · ');
     node.setAttribute('aria-label',[u.symbol,positionType(u),u.side==='LONG'?'做多':'做空',
       fmt(u.position)+' 股',market.label,market.hasPrice?market.price:'',market.note,status,reason].filter(Boolean).join(' · '));
   }
@@ -859,7 +888,7 @@ function render(){
     const priceNote=[market.label,market.note].filter(Boolean).join(' · ');
     const pnl=market.hasPrice?signed(u.unrealized):'暫無估值';
     const basis=market.hasPrice&&!market.fresh?'<small class="cell-note">依最後成交估算</small>':'';
-    return '<tr data-unit="'+esc(u.ticket)+'"><td><button class="text-button" data-unit="'+esc(u.ticket)+'">'+esc(u.symbol+' '+u.name+' '+positionType(u)+' '+(u.side==='LONG'?'多':'空'))+'</button></td><td>'+fmt(u.position)+'</td><td>'+fmt(u.average,2)+' / '+market.price+'<small class="cell-note '+(market.rejected?'quote-rejected':'')+'">'+esc(priceNote)+'</small></td><td class="'+(market.hasPrice?cls(u.unrealized):'')+'">'+pnl+basis+'</td><td>'+esc(status)+'<small class="cell-note">'+esc(detail)+'</small></td></tr>';
+    return '<tr data-unit="'+esc(u.ticket)+'"><td><button class="text-button" data-unit="'+esc(u.ticket)+'">'+esc(u.symbol+' '+u.name+' '+positionType(u)+' '+(u.side==='LONG'?'多':'空'))+'</button></td><td>'+fmt(u.position)+'</td><td>'+fmt(u.average,2)+' / '+market.price+'<small class="cell-note '+(market.rejected?'quote-rejected':'')+'">'+esc(priceNote)+'</small></td><td class="'+(market.hasPrice?cls(u.unrealized):'')+'">'+pnl+basis+'</td><td>'+esc(status)+'<small class="cell-note">'+esc([shortSaleText(u),detail].filter(Boolean).join(' · '))+'</small></td></tr>';
   }).join(''):'<tr><td colspan="5" class="empty-cell">'+esc($('empty-state').querySelector('h3').textContent)+'</td></tr>';
   $('pending-entries').innerHTML=state.units.filter(u=>!u.position&&u.state!=='CLOSED').map(u=>'<p>'+esc(u.symbol+' '+(u.side==='LONG'?'多':'空')+' · '+(states[u.state]||u.state))+'</p>').join('');
   $('realized').textContent=signed(state.summary.realized);$('realized').className=cls(state.summary.realized);
@@ -883,7 +912,7 @@ function renderUnit(){
   const u=state.units.find(u=>u.ticket===selected);if(!u)return;
   const market=positionQuote(u.symbol,state.quotes.find(quote=>quote.symbol===u.symbol));
   $('unit-title').textContent=u.symbol+' '+u.name+' '+(u.side==='LONG'?'做多':'做空');
-  const rows=[['狀態',timedExitStates[u.state]||states[u.state]||u.state],['持倉週期',u.ticket],['入場委託',u.entries?.length>1?u.entries.length+' 筆（各原單保留）':u.entry_id||'等待確認'],['已開 / 已平',fmt(u.opened)+' / '+fmt(u.closed)+' 股'],['剩餘部位',fmt(u.position)+' 股'],['剩餘部位均價',fmt(u.average,2)],['出場目標','停利 '+fmt(u.tp,2)+' / 停損 '+fmt(u.sl,2)],['出場意圖',u.intent],['開倉 / 回補交易別',u.entry_cond+' / '+u.exit_cond],['預占額度','$'+fmt(u.reserved)]];
+  const rows=[['狀態',u.create_conflict?'送單待核對':u.exit_rejection&&u.position?'拒單後停止重送':u.state==='CLOSING_ROD_PENDING'&&u.short_sale_restriction?'尾盤限價券賣':timedExitStates[u.state]||states[u.state]||u.state],['持倉週期',u.ticket],['入場委託',u.entries?.length>1?u.entries.length+' 筆（各原單保留）':u.entry_id||'等待確認'],['已開 / 已平',fmt(u.opened)+' / '+fmt(u.closed)+' 股'],['剩餘部位',fmt(u.position)+' 股'],['剩餘部位均價',fmt(u.average,2)],['出場目標','停利 '+fmt(u.tp,2)+' / 停損 '+fmt(u.sl,2)],['出場意圖',({TP:'停利與停損監控',STOP:'停損',FORCE:'定時出場',CLOSING:'最後一盤',MANUAL:'人工接手',EXTREME:'保護出場'})[u.intent]||u.intent],['進場 / 出場方式',creditPosition(u)?(u.side==='LONG'?'融資買進 / 融券賣出':'融券賣出 / 融資買進'):u.entry_cond+' / '+u.exit_cond],['預占額度','$'+fmt(u.reserved)]];
   rows.unshift(['成交來源',u.origin==='mixed'?'工作台與其他平台成交回報':u.origin==='external'?'帳戶外部成交回報':state.mode==='broker'?'工作台送單 · 券商成交回報':'本機模擬成交']);
   rows.push(['行情',[market.label,market.hasPrice?market.price:'',market.note].filter(Boolean).join(' · ')],
     ['觸價與出場',exitStatus(u,market)[0]],
@@ -894,8 +923,12 @@ function renderUnit(){
   if(u.last_intervention)rows.push(['最近手動介入',u.last_intervention.at.slice(11,19)+(u.last_intervention.stopped?' · 已停止自動出場':' · 維持自動監控')]);
   if(state.contracts[u.symbol]?.product==='ETF')rows.push(['ETF 賣出稅率試算',fmt(Number(u.sell_tax)*100,2)+'%']);
   if(!market.hasPrice&&u.position>0)rows.push(['以進場均價估算（含費用）',signed(u.unrealized)]);
-  if(u.short_sale_restriction?.waiting)rows.push(['限空暫停',exitStatus(u,market)[1]]);
-  if(u.protection?.limit_guard)rows.push(['停板前保護',fmt(u.protection.limit_guard,2)+'（提前 '+u.protection.ticks+' 檔 · 優先市價 ROD）'],['最早保護觸發',fmt(u.protection.effective_stop,2)]);
+  if(shortSaleText(u))rows.push(['融券限制',shortSaleText(u)]);
+  if(u.short_sale_restriction&&u.short_wait_at)rows.push(['最近限空等待',u.short_wait_at.slice(11,19)+
+    (u.short_resumed_at?' 開始等待 · '+u.short_resumed_at.slice(11,19)+' 恢復洗價':' 開始等待')]);
+  if(u.exit_rejection)rows.push(['最近拒單',u.exit_rejection]);
+  if(u.position&&(shortSaleText(u)||u.exit_rejection||state.symbol_holds?.[u.symbol]))rows.push(['出場說明',exitStatus(u,market)[1]]);
+  if(u.protection?.limit_guard)rows.push(['停板前保護',fmt(u.protection.limit_guard,2)+'（提前 '+u.protection.ticks+(u.short_sale_restriction?' 檔 · 依限空價格掛單）':' 檔 · 優先市價 ROD）')],['最早保護觸發',fmt(u.protection.effective_stop,2)]);
   else if(u.protection?.unavailable)rows.push(['停板前保護',u.protection.unavailable]);
   if(u.exit_trigger?.reason==='LIMIT_GUARD'){
     const trigger=u.exit_trigger, active=state.orders.find(o=>o.id===u.exit);

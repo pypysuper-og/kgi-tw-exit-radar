@@ -10,7 +10,7 @@
 
 ## 三步開始
 
-1. [下載 Windows 執行包](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.7/Exit-Radar-0.7.7.zip)，完整解壓到可寫入的本機資料夾。
+1. [下載 Windows 執行包](https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.8/Exit-Radar-0.7.8.zip)，完整解壓到可寫入的本機資料夾。
 2. 雙擊 **`start.cmd`**。首次會自動準備專用 Python 與券商元件，完成後開啟 **Tauri 桌面工作台**。
 3. 按 **「Demo 放映展示」**，看懂進場、部位變化與出場流程；想自己操作，再選 **「本機演練」**。
 

@@ -40,17 +40,26 @@ def classify_credit_fills(reports, previous):
                 if credit_entry_condition(candidate):
                     fill = candidate
             elif not evidence and old.get('credit_order_condition') and all(
-                    old.get(k) == v for k, v in fill.items()):
+                    fill.get(k) == v for k, v in old.items() if k != 'credit_order_condition'):
                 fill = dict(fill, credit_order_condition=old['credit_order_condition'])
         fills.append(fill)
     return fills
 
 
-def credit_report_balances(fills, day):
+def credit_report_balances(fills, day, *, require_verified_offsets=True):
+    """Report typed balances. Broker exits must also rule out unverified offsets."""
     balances, observed, conflicts = {}, {}, set()
+    unclassified = set()
     for fill in fills:
         if fill['day'] != day:
             continue
+        condition = credit_entry_condition(fill)
+        if require_verified_offsets and not condition and fill.get('order_class') not in ('0', '9'):
+            # Inspect before deduplication. A later copy can remove or contradict
+            # the only evidence that an execution was a separate cash trade.
+            unclassified.add(fill['symbol'])
+            if fill.get('order_class') in ('3', '4', '7', '8'):
+                conflicts.add(fill['symbol'])
         identity = fill['broker_id'], fill['id']
         prior = observed.get(identity)
         if prior is not None:
@@ -58,9 +67,12 @@ def credit_report_balances(fills, day):
                 conflicts.update((prior['symbol'], fill['symbol']))
             continue
         observed[identity] = fill
-        if credit_entry_condition(fill):
+        if condition:
             key = position_key(fill['symbol'], credit=True)
             balances[key] = balances.get(key, 0) + fill['shares'] * (1 if fill['side'] == 'B' else -1)
+    # Missing or unknown classes cannot offset a verified credit balance
+    # safely. Preserve legacy cash-only books and independent symbols.
+    conflicts.update(s for s in unclassified if position_key(s, credit=True) in balances)
     return balances, conflicts
 
 

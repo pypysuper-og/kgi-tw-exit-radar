@@ -37,7 +37,7 @@ def historical_order(row, day):
 def is_credit_order(condition):
     if condition in ('0', '9', 'CASH', 'CASH_SELLING'):
         return False
-    if condition in ('7', '8', 'MARGIN', 'SHORT_SELLING', 'MARGIN_DayTrade', 'SHORT_DayTrade'):
+    if condition in ('3', '4', '7', '8', 'MARGIN', 'SHORT_SELLING', 'MARGIN_DayTrade', 'SHORT_DayTrade'):
         return True
     return None
 
@@ -57,16 +57,36 @@ def price_text(value):
         return ''
 
 
+def execution_average(executions, filled, *, symbol=None, side=None):
+    """A display price requires a complete, unambiguous set of executions."""
+    if not filled or filled <= 0:
+        return None
+    seen = {}
+    for fill in executions:
+        key, shares = fill.get('id'), fill.get('shares')
+        price = price_text(fill.get('price'))
+        if (not key or not price or not isinstance(shares, int) or shares <= 0
+                or symbol is not None and symbol != fill.get('symbol')
+                or side is not None and side != fill.get('side')):
+            return None
+        if seen.setdefault(key, (shares, price)) != (shares, price):
+            return None
+    if sum(qty for qty, _ in seen.values()) != filled:
+        return None
+    return price_text(sum(qty * Decimal(price) for qty, price in seen.values()) / filled)
+
+
 def make_view(session, reports, order_rows, *, now=None):
     from .sdk_session import BoundaryError, number, records
     now = now or datetime.now(TZ)
     day = now.strftime('%Y%m%d')
     selected = session.accounts[session.account_key]
-    fills = {}
+    fills, executions = {}, {}
     seen = set()
     for fill in reports['fills']:
         if fill.get('day') != day:
             continue
+        executions.setdefault(fill['broker_id'], []).append(fill)
         identity = (fill['broker_id'], fill['id'])
         if identity not in seen:
             fills[fill['broker_id']] = fills.get(fill['broker_id'], 0) + fill['shares']
@@ -175,6 +195,10 @@ def make_view(session, reports, order_rows, *, now=None):
         row['price'] = price_text(row['price'])
         body = {k: v for k, v in row.items() if k not in ('revision', 'source')}
         row['revision'] = hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()[:24]
+        # Price detail is display-only. It never participates in a control revision.
+        if not row.get('issue') and row['filled'] and row['filled'] <= row['quantity']:
+            row['average_fill'] = execution_average(executions.get(row['broker_id'], ()), row['filled'],
+                                                    symbol=row['symbol'], side=row['side'])
         row['can_reprice'] = False
         row['can_cancel'] = not row.get('issue') and not row['terminal'] and row['remaining'] > 0
     return dict(account_key=session.account_key, account_label=session.account_label,
@@ -199,7 +223,7 @@ def _uncertain_bindings(state, venue):
         if order is None and historical_order(original, iso_day):
             continue
         if (order is None or order.get('external')) and (original is None or original.get('external')):
-            continue  # An external fill is not an order submitted by the workbench.
+            continue  # A materialized external entry is never a Bubble submission.
         cmd = (original or {}).get('command', {})
         name = cmd.get('sdk_name')
         if name:
@@ -317,7 +341,7 @@ def cancellation_plan(payload, run_id, rows):
         if not row or not row['can_cancel'] or row['cancel_token'] != item.get('cancel_token'):
             raise ValueError('委託或部位已變更、重複或待確認，請更新明細後再操作')
         if scope == 'auto' and row['origin'] != 'bubble_exit':
-            raise ValueError('一鍵全撤只適用雷達自動出場單')
+            raise ValueError('一鍵全撤只適用泡泡自動出場單')
         stop = item.get('stop_monitoring', False)
         if type(stop) is not bool or (stop and not row['can_stop']):
             raise ValueError('這筆委託不能停止該部位的自動出場監控')

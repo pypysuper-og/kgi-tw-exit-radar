@@ -26,6 +26,8 @@ from .prices import align, decimal, product_for, short_sale_limit, timed_best_pr
 from .position_engine import CLOSING_START, MARKET_CLOSE, MARKET_OPEN, entry_cutoff
 from .position_accounting import CREDIT_CONDITIONS, position_key, trade_conditions
 from .working_orders import opposite_in_flight
+from .order_options import send_condition
+from .short_sales import daily_rule, effective_rule, minimum_price
 from .windows_support import capture_failure, failure_details
 
 
@@ -79,6 +81,19 @@ def number(value):
 
 def enum_name(value):
     return getattr(value, 'name', str(value))
+
+
+def _new_order_evidence(trade):
+    """A failed submission must be the only operation, with no execution evidence."""
+    operations = getattr(trade, 'operations', None) or ()
+    attempts = [op for op in operations if enum_name(op.task) == 'NewOrder']
+    op = attempts[0] if len(attempts) == 1 else None
+    sequence = str(getattr(op, 'nid', '') or '').strip()
+    status = getattr(trade, 'order_status', None)
+    isolated = (bool(sequence) and len(operations) == 1
+                and getattr(status, 'deals', None) in ([], ())
+                and enum_name(getattr(status, 'status', None)) in ('None', 'Failed'))
+    return op, sequence, isolated
 
 
 def identity(account, broker):
@@ -191,6 +206,7 @@ class SDKSession:
         self.diagnostic_runtime = diagnostic_runtime
         self.native_failure = None
         self.created_order_days = {}
+        self.short_lists = {}
         self.progress = dict(stage='idle', message='尚未登入')
 
     @property
@@ -561,6 +577,8 @@ class SDKSession:
         fields = ('task', 'status', 'order_id', 'seqno', 'action', 'symbol',
                   'quantity', 'price', 'order_cond', 'odd_lot', 'ts')
         values = {key: enum_name(getattr(event, key, '')) for key in fields}
+        if values['status'] == 'Failed':
+            values['message'] = self.output.redact(str(getattr(event, 'msg', '') or ''))[:200]
         self._event('reports', generation=generation, report=values)
 
     def _retire_quotes(self, symbol=None):
@@ -709,7 +727,7 @@ class SDKSession:
             if product == 'ETF' and (align(lo, True, symbol=symbol) != lo
                                      or align(hi, True, symbol=symbol) != hi):
                 continue
-            credit_route = all(hasattr(self.sdk.OrderCond, condition) for condition in CREDIT_CONDITIONS)
+            credit_route = all(hasattr(self.sdk.OrderCond, send_condition(condition)) for condition in CREDIT_CONDITIONS)
             result[symbol] = dict(product=product, daytrade=both or long_only, low=str(lo), high=str(hi),
                 name=str(get('name', symbol)), reference=str(get('ref_price', 0)),
                 reference_date=str(get('update_date', '')),
@@ -884,40 +902,49 @@ class SDKSession:
         for trade in values:
             order, status = trade.order, trade.order_status
             from .working_orders import price_text
-            operations = getattr(trade, 'operations', [])
+            operations = getattr(trade, 'operations', None) or ()
             order_id = str(order.order_id) if order.order_id else None
             name = getattr(order, 'name', '')
             symbol, side = str(order.symbol), 'B' if enum_name(order.action) == 'Buy' else 'S'
             dates = dated.get((order_id, symbol, side), set())
             local_day = self.created_order_days.get((self.account_key, order_id, name))
-            new_order = next((op for op in operations if enum_name(op.task) == 'NewOrder'), None)
-            sequence = str(getattr(new_order, 'nid', '') or '')
+            new_order, sequence, isolated = _new_order_evidence(trade)
+            failure = not order_id and isolated and enum_name(new_order.status) == 'Failed'
+            message = self.output.redact(str(getattr(new_order, 'msg', '') or ''))[:200] if new_order else ''
             identity = ('order', order_id, symbol, side) if order_id else ('sequence', sequence, symbol, side)
             matched_rows = new_orders.get(identity, ())
-            if sequence and not order_id:
-                dates = {str(row.get('TradeDate', '')) for row in matched_rows}
+            # A matching request sequence is not a confirmed exchange order.
+            # Only prepare_reports can bind a no-ID rejection to a local attempt.
             trade_day = next(iter(dates)) if len(dates) == 1 else (local_day if local_day and (not dates or local_day in dates) else '')
+            if not order_id:
+                trade_day = ''
             status_name = enum_name(status.status)
             rejected = {(row['short_sale_reference'], str(row.get('Qty') or '')) for row in matched_rows
-                        if row.get('short_sale_reference') and trade_day and str(row.get('TradeDate')) == trade_day}
+                        if row.get('short_sale_reference') and (not order_id or
+                            trade_day and str(row.get('TradeDate')) == trade_day)}
             short_reference, rejected_qty = None, ''
-            if len(rejected) == 1 and status_name in ('None', 'Pending', 'Failed'):
+            if (len(rejected) == 1 and status_name in ('None', 'Pending', 'Failed')
+                    and (order_id or isolated)):
                 short_reference, rejected_qty = next(iter(rejected))
                 status_name = 'Failed'
-            if not order_id and sequence and enum_name(new_order.status) == 'Failed':
+                if not order_id:
+                    # This route still requires consistent rejection reports.
+                    failure = True
+            if failure:
                 status_name = 'Failed'
             normalized.append(dict(broker_id=str(order.order_id) if order.order_id else None, name=getattr(order, 'name', ''),
-                day=trade_day, sequence=sequence,
+                day=trade_day, sequence=sequence, failure=failure, message=message,
+                                   has_report=bool(matched_rows),
                 day_source='broker_report' if len(dates) == 1 else 'local_create' if trade_day else 'unconfirmed',
                 symbol=str(order.symbol), side=enum_name(order.action), lot=enum_name(order.odd_lot),
                 status=status_name,
                 filled=sum(number(deal.quantity) * 1000 for deal in status.deals),
-                quantity=number(rejected_qty or getattr(status, 'modified_quantity', None)
-                                or getattr(order, 'quantity', 0)) * 1000,
+                quantity=number(getattr(status, 'modified_quantity', None)
+                                or getattr(order, 'quantity', 0) or rejected_qty or 0) * 1000,
                 price=price_text(getattr(status, 'modified_price', None) or getattr(order, 'price', '')),
-                price_type=enum_name(getattr(order, 'price_type', 'LMT')),
-                tif=enum_name(getattr(order, 'time_in_force', 'ROD')),
-                condition=enum_name(getattr(order, 'order_cond', 'CASH')),
+                price_type=enum_name(getattr(order, 'price_type', 'LMT' if order_id else '')),
+                tif=enum_name(getattr(order, 'time_in_force', 'ROD' if order_id else '')),
+                condition=enum_name(getattr(order, 'order_cond', 'CASH' if order_id else '')),
                 short_sale_reference=short_reference,
                 explicit_cancel=any(enum_name(op.task) == 'CancelOrder' and enum_name(op.status) == 'Success'
                                     for op in operations),
@@ -1175,20 +1202,38 @@ class SDKSession:
             raise ControlNotSent('委託價格不符合 ETF 跳動檔位，沒有送出委託')
         if price_type == 'LMT' and not Decimal(contract['low']) <= Decimal(cmd['price']) <= Decimal(contract['high']):
             raise ControlNotSent('委託價格超出當日漲跌停範圍，沒有送出委託')
-        short_reference = None
-        if not entering and cmd['order_cond'] == 'SHORT_DayTrade':
-            short_reference = self._short_reference(reports, symbol, day, cmd.get('short_sale_reference'))
-        sell_minimum = short_sale_limit(short_reference, trade_date, symbol=symbol) if short_reference else None
-        if short_reference and (not cmd.get('short_sale_trade_at') or not cmd.get('short_sale_reference')
-                                or price_type != 'LMT'
-                                or Decimal(cmd['short_sale_reference']) < short_reference
-                                or Decimal(cmd['price']) < sell_minimum):
-            raise ShortSaleDeferred(str(short_reference))
+        short_reference = sell_minimum = None
+        closing_floor = False
+        if cmd['order_cond'] == 'SHORT_DayTrade':
+            lists = self.short_lists
+            daily = daily_rule(lists, symbol, day, contract)
+            if daily['status'] == 'BANNED':
+                raise ControlNotSent('今日暫停融券賣出，沒有送出委託')
+            if daily['status'] == 'UNKNOWN':
+                raise ControlNotSent('當日融券限制尚未確認，沒有送出委託')
+            planned = cmd.get('short_sale_reference')
+            strict = self._short_reference(reports, symbol, day,
+                                           planned if cmd.get('short_sale_strict', True) else None)
+            rule = effective_rule(dict(contract, short_sale=daily), symbol, trade_date, strict)
+            if rule:
+                sell_minimum = minimum_price(rule, trade_date, symbol)
+                if price_type != 'LMT' or Decimal(cmd['price']) < sell_minimum:
+                    if rule['strict'] and not entering:
+                        raise ShortSaleDeferred(rule['reference'])
+                    raise ControlNotSent('融券限價不得低於 ' + str(sell_minimum))
+                if not entering:
+                    short_reference = Decimal(rule['reference'])
+                    closing_floor = timed == 'CLOSING' and not rule['strict']
+                    if not planned or Decimal(planned) != short_reference or (
+                            not closing_floor and not cmd.get('short_sale_trade_at')):
+                        if rule['strict']:
+                            raise ShortSaleDeferred(rule['reference'])
+                        raise ControlNotSent('平盤限制已更新，須重新核對出場價格')
         price = float(cmd['price']) if price_type == 'LMT' else getattr(self.sdk.PriceType, price_type)
         kwargs = dict(action=self.sdk.Action.Buy if cmd['side'] == 'LONG' else self.sdk.Action.Sell,
             symbol=cmd['symbol'], qty=cmd['shares'] // 1000, price=price,
             time_in_force=getattr(self.sdk.TimeInForce, cmd['tif']),
-            order_cond=getattr(self.sdk.OrderCond, cmd['order_cond']),
+            order_cond=getattr(self.sdk.OrderCond, send_condition(cmd['order_cond'])),
             odd_lot=self.sdk.OddLot.Common, name=cmd['sdk_name'])
         # Quantity, account and eligibility can change during the broker reads.
         # Preserve the chosen limit. Only another pricing decision may change it.
@@ -1216,9 +1261,11 @@ class SDKSession:
                 raise ControlNotSent('送出前交易日已變更，沒有送出委託')
             if clock >= CLOSING_START and (price_type != 'LMT' or cmd['tif'] != 'ROD'):
                 raise ControlNotSent('收盤集合競價只接受限價 ROD，沒有送出委託')
-            if short_reference and not self._short_trade_valid(
+            if short_reference and not closing_floor and not self._short_trade_valid(
                     recent, connection[0], cmd.get('short_sale_trade_at'), short_reference,
                     now, cmd['quote_max_age']):
+                if not rule['strict']:
+                    raise TimedExitDeferred('融券限空，等待新的平盤以上成交')
                 raise ShortSaleDeferred(str(short_reference))
             if timed == 'FORCE':
                 # A timed exit targets the contra side. A better price still
@@ -1241,6 +1288,8 @@ class SDKSession:
                     raise ControlNotSent('當日停板價已變更，須核對後再補掛')
             elif not MARKET_OPEN <= clock < (entry_cutoff(cmd['schedule']) if entering else MARKET_CLOSE):
                 raise ControlNotSent('送出前已不在適用交易時段，沒有送出委託')
+            if cmd['order_cond'] == 'SHORT_DayTrade' and lists is not self.short_lists:
+                raise ControlNotSent('限空名單已更新，須重新核對價格')
             self._assert_writable(needs_feed=True)
         trade = self.api.Order.create_order(**kwargs)
         order = getattr(trade, 'order', None)
@@ -1249,7 +1298,21 @@ class SDKSession:
             day = now.strftime('%Y%m%d')
             self.created_order_days = {key: value for key, value in self.created_order_days.items() if value == day}
             self.created_order_days[(self.account_key, str(broker_id), cmd['sdk_name'])] = day
-        return dict(broker_id=str(broker_id) if broker_id else None)
+        receipt = dict(broker_id=str(broker_id) if broker_id else None)
+        op, sequence, isolated = _new_order_evidence(trade)
+        if not broker_id and op and getattr(order, 'name', '') == cmd['sdk_name']:
+            receipt['sequence'] = sequence
+            if (isolated and enum_name(op.status) == 'Failed'
+                    and enum_name(getattr(order, 'price_type', None)) == price_type
+                    and str(order.symbol) == symbol and enum_name(order.action) == enum_name(kwargs['action'])
+                    and enum_name(order.order_cond) == enum_name(kwargs['order_cond'])
+                    and order.quantity == kwargs['qty'] and enum_name(order.odd_lot) == 'Common'
+                    and enum_name(order.time_in_force) == cmd['tif']
+                    and (price_type != 'LMT' or Decimal(str(order.price)) == Decimal(cmd['price']))):
+                receipt['failure'] = self.output.redact(str(getattr(op, 'msg', '') or ''))[:200] or '券商拒絕新單'
+            elif sequence and enum_name(op.status) == 'Failed':
+                receipt['conflicting_create'] = True
+        return receipt
 
     @staticmethod
     def _check_exit_market(cmd, connection, now, status):
@@ -1293,8 +1356,10 @@ class SDKSession:
             return dict(ok=False)  # Reports can become terminal between planning and dispatch.
         reference = None
         if short_exit:
-            reference = self._short_reference(reports, expected['symbol'], expected['day'],
-                                              timed.get('short_sale_reference'))
+            planned = timed.get('short_sale_reference')
+            strict = self._short_reference(reports, expected['symbol'], expected['day'],
+                                            planned if timed.get('short_sale_strict', True) else None)
+            reference = strict or (Decimal(planned) if planned else None)
         with self.lock:
             if timed:
                 symbol = expected['symbol']
@@ -1307,14 +1372,20 @@ class SDKSession:
                     if timed['reason'] == 'STOP_TRIGGER':
                         self._check_trigger_time(timed.get('trigger_at'), now)
                     return retained
+                if short_exit:
+                    rule = daily_rule(self.short_lists, symbol, expected['day'], timed)
+                    if rule['status'] in ('UNKNOWN', 'BANNED') or (
+                            rule['status'] == 'FLOOR' and (not planned or Decimal(planned) < Decimal(rule['reference']))):
+                        return retained
                 minimum = None
                 if reference:
-                    minimum = short_sale_limit(reference, now.date(), symbol=symbol)
-                    if (not timed.get('short_sale_reference')
-                            or Decimal(timed['short_sale_reference']) < reference
-                            or minimum > Decimal(timed['high'])
-                            or not self._short_trade_valid(recent, connection[0], timed.get('short_sale_trade_at'),
-                                                           reference, now, timed['max_age'])):
+                    minimum = (short_sale_limit(reference, now.date(), symbol=symbol) if strict
+                               else align(reference, True, now.date(), symbol=symbol))
+                    closing_floor = timed['reason'] == 'CLOSING_HANDOFF' and not strict
+                    if (not planned or Decimal(planned) != reference or minimum > Decimal(timed['high'])
+                            or not closing_floor and not self._short_trade_valid(
+                                recent, connection[0], timed.get('short_sale_trade_at'),
+                                reference, now, timed['max_age'])):
                         return retained
                 if replace:
                     price = timed_best_price(depth, timed['side'], now, timed['max_age'],

@@ -12,6 +12,8 @@ from uuid import uuid4
 
 from .trading_time import TZ
 from .market_clock import MarketClock
+from .short_sales import URLS, daily_rule, fetch_list
+from .order_options import send_condition
 from .sdk_session import (SDKSession, raw_trade, raw_quote_time, quote_flags,
                           regular_match, match_volume, BoundaryError, ControlNotSent,
                           MarketExitDeferred, ShortSaleDeferred, TimedExitDeferred, contract_for_day)
@@ -57,6 +59,9 @@ class BrokerRuntime:
         self.task = None
         self.feed_task = None
         self.clock_task = None
+        self.short_task = None
+        self.short_refresh = 0
+        self.short_day = None
         self.recovery_due = None
         self.attempt = 0
         self.reports_at = 0
@@ -385,8 +390,7 @@ class BrokerRuntime:
                        trade_environment=session.environment if mode == 'broker' else 'none',
                        quote_source='live_raw', account_key=session.account_key,
                        account_label=session.account_label)
-        defaults = {'2330', '2317', '2454'} & self.contracts.keys()
-        watch = session.watch if config is not None else defaults or sorted(self.contracts)[:3]
+        watch = session.watch if config is not None else set()
         selected = {s: self.contracts[s] for s in watch}
         if config is not None:
             from .position_engine import initial
@@ -399,9 +403,6 @@ class BrokerRuntime:
         if not same_book:
             self._replace(work, key, mode)
         desired = work.desired_subscriptions
-        if not desired and work.recording_context.get('quote_login_environment') == 'unknown':
-            # A pre-existing seed with no SDK connection has no established watchlist.
-            desired = set(watch)
         await session.call('subscribe', sorted(desired & self.contracts.keys()))
         if session.status not in ('connected', 'quote_only'):
             raise BoundaryError('連線已中斷，等待重新訂閱行情')
@@ -421,21 +422,59 @@ class BrokerRuntime:
             work.reconcile()
         self.service._publish()
 
-    def _update_reference(self):
+    async def _load_short_lists(self, day):
+        # Fetch whole public lists independently of the SDK/account thread.
+        results = await asyncio.gather(*(asyncio.to_thread(fetch_list, market, day) for market in URLS),
+                                       return_exceptions=True)
+        return {market: (day.strftime('%Y%m%d'), result) for market, result in zip(URLS, results)
+                if isinstance(result, dict)}
+
+    def _poll_short_lists(self, work, now):
+        session = self.session
+        if self.service.startup_mode != 'broker' or session.sdk_factory is not None:
+            return
+        day = session.market_now().date()
+        if self.short_task is not None and self.short_task.done():
+            lists = self.short_task.result()
+            self.short_task = None
+            self.short_refresh = now + (600 if len(lists) == len(URLS) else 60)
+            if session.short_lists != lists:
+                session.short_lists = lists
+                if session.watch or work.state['units']:
+                    self._update_reference()
+        # One initial check per date, then only refresh around the trading session.
+        market_time = session.market_now().strftime('%H:%M')
+        if self.short_task is None and (day != self.short_day or
+                                        '08:15' <= market_time < '13:30' and now >= self.short_refresh):
+            self.short_day = day
+            self.short_task = asyncio.create_task(self._load_short_lists(day))
+
+    def _update_reference(self, *, adding_watch=False):
         if not self.work.live:
             return
         self.monitor_step = 'reference'
         self.work.clock = max(self.work.clock, self.session.market_now())
         symbols = set(self.session.watch) | {u['symbol'] for u in self.work.state['units'].values()}
         self.work.contracts = {s: self.contracts[s] for s in symbols if s in self.contracts}
+        if self.service.startup_mode == 'broker':
+            today = self.work.clock.strftime('%Y%m%d')
+            self.work.contracts = {s: dict(c, short_sale=daily_rule(self.session.short_lists, s, today, c))
+                                   for s, c in self.work.contracts.items()}
         self.work.recorder.emit('reference_data', dict(at=self.work.clock.isoformat(), contracts=self.work.contracts))
         state = self.work.state
         day = self.work.clock.date().isoformat()
-        kind = 'REFERENCE' if isinstance(self.work, BrokerWorkspace) and state['ready'] and state['day'] == day else 'BOOTSTRAP'
+        current = state['ready'] and state['day'] == day
+        # Adding a symbol to a ready paper book must not restart the whole book.
+        # A later bootstrap would invalidate trades arriving after subscribe returned.
+        extend_paper = (adding_watch and self.service.startup_mode == 'paper' and current
+                        and not state['frozen'] and not self.needs_reconcile
+                        and self._owns_live_feed(self.work, self.session.generation))
+        kind = 'REFERENCE' if extend_paper or (isinstance(self.work, BrokerWorkspace) and current) else 'BOOTSTRAP'
         self.work._send(kind, day=day,
                         contracts=self.work.contracts, disposal=[])
         self.work._drain()
-        self.needs_reconcile = True
+        if not extend_paper:
+            self.needs_reconcile = True
         self.reports_at = 0
 
     def _working_snapshot(self, work, view):
@@ -575,7 +614,7 @@ class BrokerRuntime:
             if symbol in session.watch:
                 return dict(ok=True, symbol=symbol)
             await session.call('subscribe', [symbol])
-            self._update_reference()
+            self._update_reference(adding_watch=True)
             self.work.desired_subscriptions.add(symbol)
             self.work.subscriptions.add(symbol)
             self.work._save()
@@ -744,7 +783,17 @@ class BrokerRuntime:
                     self.contracts = updated
                     self._update_reference()
                 self.reference_dirty = False
-            missing = external_symbols - self.session.watch
+            # A settled fill in today's history must not undo a user's unwatch.
+            state = work.state
+            imported = state.get('external_imports', {})
+            seen = set(state['seen_fills'])
+            settled = {(row['broker_id'], e['id'], row['command']['symbol'])
+                       for key, row in work.active_venue().items() if not row.get('external')
+                       for e in row['executions'] if key + ':' + e['id'] in seen}
+            new_symbols = {f['symbol'] for f in reports['fills'] if f['symbol'] in external_symbols
+                           and f['broker_id'] + ':' + f['id'] not in imported
+                           and (f['broker_id'], f['id'], f['symbol']) not in settled}
+            missing = (new_symbols | work.required_symbols()) - self.session.watch
             if missing:
                 self.monitor_step = 'subscriptions'
                 await self.session.call('subscribe', sorted(missing))
@@ -1011,11 +1060,14 @@ class BrokerRuntime:
                     timing.update(side=cmd['side'], max_age=config['stale_seconds'], low=unit['low'], high=unit['high'])
                 if (reason in ('NO_FILL_REPRICE', 'TIMED_REPRICE', 'CLOSING_HANDOFF', 'FORCE')
                         and unit.get('exit_cond') == 'SHORT_DayTrade'):
-                    timing.update(short_sale_exit=True, high=unit['high'], max_age=config['stale_seconds'])
+                    timing.update(short_sale_exit=True, high=unit['high'], low=unit['low'],
+                                  reference=state.get('contracts', {}).get(cmd['symbol'], {}).get('reference'),
+                                  max_age=config['stale_seconds'])
                     restriction = short_sale_restriction(state, unit, work.clock)
                     if restriction:
                         timing.update(short_sale_reference=restriction['reference'],
-                                      short_sale_trade_at=state['quotes'][cmd['symbol']]['at'])
+                                      short_sale_strict=restriction['strict'],
+                                      short_sale_trade_at=state['quotes'].get(cmd['symbol'], {}).get('at'))
                 expected = dict(symbol=cmd['symbol'], side='B' if cmd['side'] == 'LONG' else 'S',
                                 day=state['day'].replace('-', ''))
                 if reason in ('TIMED_REPRICE', 'NO_FILL_REPRICE', 'FORCE'):
@@ -1058,6 +1110,7 @@ class BrokerRuntime:
             self.service._set_stage('正在核對券商回報並提交委託')
             work.mark_dispatch('create', key, 'started')
             row['send_state'] = 'sending'
+            row['sdk_condition'] = send_condition(row['command']['order_cond'])
             work._save()
             symbol = row['command']['symbol']
             credit = row['command']['order_cond'] in CREDIT_CONDITIONS
@@ -1108,6 +1161,12 @@ class BrokerRuntime:
                 self.reports_at = 0
                 return
             row['send_state'] = 'returned'
+            if result.get('sequence'):
+                row['sequence'] = result['sequence']
+            if result.get('failure'):
+                row['create_failure'] = result['failure']
+            if result.get('conflicting_create'):
+                row['conflicting_create'] = True
             if result['broker_id']:
                 row['broker_id'] = result['broker_id']
                 work._send('ACK', order=key, order_id=row['broker_id'])
@@ -1254,6 +1313,7 @@ class BrokerRuntime:
                     work = self.work
                     generation = session.generation
                     if self._owns_live_feed(work, generation) and not self.monitor_disabled and not self.monitor_failures:
+                        self._poll_short_lists(work, now)
                         await self._cancel_external_entry_remainders()
                         if self._owns_live_feed(work, generation) and isinstance(work, BrokerWorkspace) and work.jobs:
                             await self._job()
@@ -1311,6 +1371,9 @@ class BrokerRuntime:
     async def close(self):
         self.stopping = True
         self.recovery_due = None
+        if self.short_task:
+            self.short_task.cancel()
+            await asyncio.gather(self.short_task, return_exceptions=True)
         if self.feed_task:
             self.feed_task.cancel()
             await asyncio.gather(self.feed_task, return_exceptions=True)

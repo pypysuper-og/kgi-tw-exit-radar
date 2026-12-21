@@ -54,6 +54,7 @@ const OrderLedger = (() => {
       !qty || filled > qty || (status === 'FILLED' && filled !== qty) || (entry && entry.filled > filled)
         ? '委託與成交股數待核對' : '');
     return {broker_id, symbol, side, qty, filled, price, price_type, tif, terminal, source, status, issue,
+            average_fill:issue ? null : row.average_fill,
       purpose:entry ? 'ENTRY' : '', label:entry ? '含進場成交' : '券商委託'};
   }
 
@@ -80,6 +81,12 @@ const OrderLedger = (() => {
         if (row.origin === 'unverified' || row.issue && !local.cancel_pending ||
             row.logical_order !== local.id || row.filled !== local.filled || row.quantity !== local.qty) {
           local.issue = row.issue || '原單與成交待核對';
+          local.average_fill = null;
+        } else if (row.filled > 0) {
+          // A current broker row supersedes the cached local price, including
+          // when its executions disagree or the breakdown is incomplete.
+          local.average_fill = row.average_fill || null;
+          if (!local.average_fill) local.issue = row.issue || '成交明細待核對';
         }
       } else {
         rows.push(reported(row, entries.get(key)));
@@ -251,7 +258,10 @@ const OrderLedger = (() => {
       const remaining = working ? line('未成交 '+fmt(o.qty-o.filled)+' 股') : '';
       const price = signal ? (o.price ? '參考 '+fmt(o.price,2) : '—') :
         o.price_type === 'MKT' ? '市價' : Number(o.price)>0 ? fmt(o.price,2) : '—';
-      const title = o.issue || o.not_sent_reason || '';
+      const average = !o.issue && o.filled > 0 && Number(o.average_fill)>0 &&
+        o.status !== 'WAIT_FILL_DETAILS' ? Number(o.average_fill).toLocaleString('zh-TW',
+          {minimumFractionDigits:2, maximumFractionDigits:4}) : '—';
+      const title = o.issue || o.rejection_message || o.not_sent_reason || '';
       const purpose = o.label || purposeText(o);
       const source = o.source === 'direct' ? '本機建倉' : sources[o.source];
       const origin = o.source === 'bubble' ? (o.purpose === 'ENTRY' ? 'bubble_entry' : 'bubble_exit') : o.source;
@@ -262,11 +272,13 @@ const OrderLedger = (() => {
       const action = local ? (working ? '<button data-cancel="'+esc(o.id)+'">撤餘單</button>' : '')+
         (o.status === 'PARTIAL' ? ' <button data-finish="'+esc(o.id)+'">補成交回報</button>' : '') : '';
       return '<tr data-state="'+o.group+'"><td><strong>'+esc(o.symbol || '—')+'</strong>'+
-        line(o.created_at?.slice(11,19))+'</td><td class="ledger-purpose">'+esc(purpose)+label+'</td>'+
+        line(o.created_at?.slice(11,19))+'</td><td class="ledger-purpose">'+esc(purpose)+label+line(({SHORT_SELLING:'融券賣出',MARGIN:'融資買進'})[o.sdk_condition])+'</td>'+
         '<td>'+({B:'買',S:'賣'}[sideCode(o.side)] || '—')+'</td><td class="ledger-shares">'+shares+remaining+'</td>'+
         '<td>'+esc(price)+(o.tif && !signal && !o.paper_fill ? ' <small>'+esc(o.tif)+'</small>' : '')+'</td>'+
+        '<td class="ledger-average">'+esc(average)+'</td>'+
         '<td><span title="'+esc(title)+'" class="order-state '+(pending ? 'warning' : '')+'">'+esc(text(o))+'</span>'+
         (signal ? line('未送券商') : id ? '<small class="ledger-sub ledger-id" title="'+esc(id)+'">'+esc(id)+'</small>' : '')+
+        (!id && o.sequence ? line('請求序號 '+o.sequence) : '')+
         '</td><td>'+action+'</td></tr>';
     }
     function render(data) {
@@ -279,7 +291,7 @@ const OrderLedger = (() => {
       if (note.textContent !== hint) note.textContent = hint;
       const empty = data.rows.length ? '沒有符合篩選條件的紀錄，請調整勾選或按「重設」。' :
         data.notice || (data.hybrid ? '目前沒有委託或模擬訊號' : '目前沒有委託');
-      const next = selected.length ? selected.map(draw).join('') : '<tr><td colspan="7" class="empty-cell">'+esc(empty)+'</td></tr>';
+      const next = selected.length ? selected.map(draw).join('') : '<tr><td colspan="8" class="empty-cell">'+esc(empty)+'</td></tr>';
       if (next !== markup) {
         body.innerHTML = next;
         markup = next;

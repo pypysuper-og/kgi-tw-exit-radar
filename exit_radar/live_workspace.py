@@ -12,9 +12,37 @@ from .working_orders import historical_order
 from .sdk_session import (contract_for_day, BoundaryError, raw_quote_time, raw_exit_market, quote_flags,
                           regular_match, match_volume, number)
 from .prices import align
+from .short_sales import minimum_price
+from .order_options import send_condition
 from .external_positions import classify_credit_fills, credit_entry_condition, credit_report_balances
 from .position_accounting import CREDIT_CONDITIONS, is_credit, position_key
 from .position_engine import short_sale_restriction, short_sale_wait
+
+
+def _consistent_rejection(rows, cmd, day):
+    """All reports for this request must describe one failed insert without an order ID."""
+    errors = {str(r.get('ErrCode') or '').strip().upper() for r in rows}
+    if len(errors) != 1 or next(iter(errors)) in ('', '0', '0000', '000000', 'NAN', 'NONE'):
+        return False
+    classes = {'CASH': ('0',), 'CASH_SELLING': ('9',), 'MARGIN': ('3', '7'), 'SHORT_SELLING': ('4', '8')}
+    for r in rows:
+        tif = str(r.get('TimeInForceN') or '')
+        price_flag = str(r.get('PriceFlagN') or '')
+        if (str(r.get('OrderNo') or '').strip() or r.get('OrderFunc') != 'I' or str(r.get('OrdLot')) != '0'
+                or str(r.get('TradeDate')) != day or str(r.get('StockID')) != cmd['symbol']
+                or r.get('Side') != ('B' if cmd['side'] == 'LONG' else 'S')
+                or str(r.get('OrdClass')) not in classes.get(send_condition(cmd['order_cond']), ())
+                or tif and {'R': 'ROD', 'T': 'IOC', 'F': 'FOK'}.get(tif, tif) != cmd['tif']
+                or price_flag and {'1': 'MKT', '2': 'LMT'}.get(price_flag) != cmd.get('price_type', 'LMT')):
+            return False
+        try:
+            if number(r.get('Qty')) * 1000 != cmd['shares']:
+                return False
+            if cmd.get('price_type', 'LMT') == 'LMT' and Decimal(str(r.get('Price'))) != Decimal(cmd['price']):
+                return False
+        except (ArithmeticError, TypeError, ValueError):
+            return False
+    return True
 
 
 class LiveWorkspace(Workspace):
@@ -474,7 +502,68 @@ class BrokerWorkspace(LiveWorkspace):
         return fill.get('order_class') in ('0', '9') or credit_entry_condition(fill) is not None
 
     def prepare_reports(self, reports):
-        return dict(reports, fills=classify_credit_fills(reports, self.state.get('external_imports', {})))
+        # Failed NewOrder can have no OrderNo and no OrderReport. Only an exact
+        # command identity in this book can supply the missing trading date.
+        day = self.clock.strftime('%Y%m%d')
+        trades = list(reports['trades'])
+        by_sequence = {}
+        for report in reports.get('order_rows', ()):
+            for seq in {str(report.get(k) or '').strip() for k in ('CNT', 'CNTN')} - {''}:
+                by_sequence.setdefault(seq, []).append(report)
+        disputed = set()
+        for row in self.active_venue().values():
+            cmd = row['command']
+            name = cmd.get('sdk_name')
+            if (not name or row['broker_id'] or row.get('external') or self._filled(row)
+                    or row.get('send_state') not in ('sending', 'returned')
+                    or cmd['at'][:10].replace('-', '') != day):
+                continue
+            matches = [i for i, t in enumerate(trades) if t['name'] == name]
+            side = 'Buy' if cmd['side'] == 'LONG' else 'Sell'
+            if row.get('terminal') == 'REJECTED' and any(
+                    str(r.get('OrderNo') or '').strip() for r in by_sequence.get(row.get('sequence'), ())):
+                row['conflicting_create'] = True
+            if not matches and row.get('create_failure') and row.get('sequence'):
+                trades.append(dict(name=name, broker_id=None, symbol=cmd['symbol'], lot='Common',
+                                   side=side, quantity=cmd['shares'], tif=cmd['tif'], price=cmd['price'],
+                                   condition=send_condition(cmd['order_cond']), price_type=cmd.get('price_type', 'LMT'),
+                                   day='', status='Failed', filled=0, sequence=row['sequence'],
+                                   failure=True, message=row['create_failure']))
+                matches = [len(trades)-1]
+            if len(matches) != 1:
+                continue
+            i = matches[0]
+            trade = trades[i]
+            seq = trade.get('sequence')
+            evidence = by_sequence.get(seq, ())
+            if not trade['broker_id'] and evidence and not _consistent_rejection(evidence, cmd, day):
+                if any(str(r.get('OrderNo') or '').strip() for r in evidence):
+                    # Once a live order number has appeared, an incomplete later
+                    # cache cannot turn the same attempt into a zero-fill rejection.
+                    row['conflicting_create'] = True
+                    if not row.get('sequence'):
+                        row['sequence'] = seq
+                disputed.add(seq)
+                continue
+            if (row.get('conflicting_create') or trade.get('day') or not trade.get('failure') or not seq
+                    or trade.get('has_report') and not evidence
+                    or trade['broker_id'] or trade['status'] != 'Failed' or trade['filled']
+                    or row.get('sequence') and row['sequence'] != seq
+                    or sum(t.get('sequence') == seq for t in trades) != 1
+                    or trade['symbol'] != cmd['symbol'] or trade['side'] != side or trade['lot'] != 'Common'
+                    or trade['quantity'] != cmd['shares'] or trade['tif'] != cmd['tif']
+                    or send_condition(trade['condition']) != send_condition(cmd['order_cond'])
+                    or trade['price_type'] != cmd.get('price_type', 'LMT')
+                    or trade['price_type'] == 'LMT' and (not trade['price'] or Decimal(trade['price']) != Decimal(cmd['price']))):
+                continue
+            trades[i] = dict(trade, day=day, day_source='matched_failed_create',
+                             message=trade.get('message') or row.get('create_failure') or '券商拒絕新單')
+        rows = reports.get('order_rows', ())
+        if disputed:
+            rows = [dict(r, short_sale_reference=None) if any(
+                str(r.get(k) or '').strip() in disputed for k in ('CNT', 'CNTN')) else r for r in rows]
+        return dict(reports, trades=trades, order_rows=rows,
+                    fills=classify_credit_fills(reports, self.state.get('external_imports', {})))
 
     def accept_reports(self, reports, inventory):
         self.latest_inventory = inventory
@@ -499,7 +588,10 @@ class BrokerWorkspace(LiveWorkspace):
                     self._send('SHORT_SALE_LIMIT', symbol=symbol, reference=str(reference))
         trades = [r for r in reports['trades'] if r.get('day') == day]
         by_id = {r['broker_id']: r for r in trades}
-        credit_balances, credit_conflicts = credit_report_balances(reports['fills'], day)
+        # The read-only simulation tracks only positively identified credit pairs.
+        # A real exit must also stop on an offset whose order type is unresolved.
+        credit_balances, credit_conflicts = credit_report_balances(
+            reports['fills'], day, require_verified_offsets=not self.simulate_exits)
         issues = self.orphan_issues()
         if inventory is None:
             cash_symbols = {u['symbol'] for u in self.state['units'].values() if not is_credit(u)}
@@ -507,7 +599,7 @@ class BrokerWorkspace(LiveWorkspace):
             for symbol in cash_symbols:
                 issues.setdefault(symbol, '等待現股庫存核對')
         for symbol in credit_conflicts:
-            issues[symbol] = '信用成交序號重複但內容不同'
+            issues[symbol] = '信用成交交易別或成交序號待核對'
         for trade in reports['trades']:
             if trade.get('lot') == 'Common' and not trade.get('day'):
                 issues[trade['symbol']] = '委託交易日尚未確認，不能當作今日委託'
@@ -523,19 +615,32 @@ class BrokerWorkspace(LiveWorkspace):
             trade = by_id.get(row['broker_id']) if row['broker_id'] else None
             if trade is None and row.get('send_state') not in ('queued', 'not_sent') and len(by_name.get(cmd['sdk_name'], [])) == 1:
                 trade = by_name[cmd['sdk_name']][0]
+            if trade and trade['broker_id'] and not row['broker_id'] and row.get('terminal') == 'REJECTED':
+                row['conflicting_create'] = True
+            if row.get('conflicting_create') and not row['broker_id']:
+                if (row.get('terminal') or not trade or not trade['broker_id'] or trade['status'] == 'Failed'
+                        or not row.get('sequence') or trade.get('sequence') != row['sequence']):
+                    issues[cmd['symbol']] = '送單回報互相矛盾，保留原單待核對'
+                    continue
             if trade:
                 if (trade['symbol'] != cmd['symbol'] or trade['side'] != ('Buy' if cmd['side'] == 'LONG' else 'Sell')
                         or trade['lot'] != 'Common'):
                     issues[cmd['symbol']] = issues[trade['symbol']] = '原單身分、商品或交易單位不符'
                     continue
-                if (cmd['order_cond'] in CREDIT_CONDITIONS and trade['condition'] != cmd['order_cond']):
+                if (not row['broker_id'] and row.get('sequence') and trade.get('sequence')
+                        and row['sequence'] != trade['sequence']):
+                    issues[cmd['symbol']] = '委託序號與原請求不符，保留數量待核對'
+                    continue
+                if (cmd['order_cond'] in CREDIT_CONDITIONS and send_condition(trade['condition']) != send_condition(cmd['order_cond'])):
                     issues[cmd['symbol']] = '信用原單交易別不符，須重新核對'
                     continue
                 if not row['broker_id'] and (trade['quantity'] != cmd['shares']
                         or trade['tif'] != cmd['tif'] or trade['price_type'] != cmd.get('price_type', 'LMT')
-                        or trade['condition'] != cmd['order_cond']):
+                        or send_condition(trade['condition']) != send_condition(cmd['order_cond'])):
                     issues[cmd['symbol']] = '原單效期、交易別或股數不符'
                     continue
+                if trade.get('sequence') and not row.get('sequence'):
+                    row['sequence'] = trade['sequence']
                 matched_trades[key] = trade
                 row['broker_id'] = trade['broker_id']
                 self.reports_observed.add(key)
@@ -580,7 +685,8 @@ class BrokerWorkspace(LiveWorkspace):
                     self._send('FILL', order=key, execution_id=fill['id'], shares=fill['shares'], price=fill['price'])
             else:
                 if any(not v.get('external') and not v['broker_id'] and v.get('send_state') in ('sending', 'returned')
-                       and v['terminal'] != 'REJECTED' and v['command']['symbol'] == fill['symbol']
+                       and v['command']['symbol'] == fill['symbol']
+                       and v.get('terminal') != 'REJECTED'
                        and not (matched_trades.get(key, {}).get('status') == 'Failed'
                                 and matched_trades[key]['filled'] == 0)
                        for key, v in self.venue.items()):
@@ -643,6 +749,7 @@ class BrokerWorkspace(LiveWorkspace):
                         route = next(iter(routes)) if len(routes) == 1 else None
                         self._send('TERMINAL', order=key, status=terminal, cumulative_filled=watermark,
                                    exit_restriction=route, short_sale_reference=trade.get('short_sale_reference'),
+                                   rejection_message=trade.get('message') if terminal == 'REJECTED' else None,
                                    explicit_cancel=trade.get('explicit_cancel', False))
         self._save()
         self._drain()
@@ -661,14 +768,35 @@ class BrokerWorkspace(LiveWorkspace):
                        for symbol, qty in expected.items()
                        if self.latest_inventory is not None and observed.get(symbol, 0) - (self.baseline or {}).get(symbol, 0) != qty}
         snapshot = super()._snapshot(state)
+        disputed = {k for k, row in self.venue.items() if row.get('conflicting_create') and not row['broker_id']}
+        affected = {state['orders'][k]['unit'] for k in disputed if k in state['orders']}
         for unit in snapshot['units']:
+            if unit['ticket'] in affected:
+                unit['create_conflict'] = True
+                unit.pop('exit_rejection', None)
+            if unit.get('exit_cond') == 'SHORT_DayTrade' and unit['position'] > 0:
+                rule = state['contracts'].get(unit['symbol'], {}).get('short_sale')
+                if rule:
+                    unit['short_sale'] = dict(rule)
             restriction = short_sale_restriction(state, unit, self.clock)
             if restriction and unit['position'] > 0 and unit['intent'] != 'MANUAL':
+                unit['short_sale_minimum'] = str(minimum_price(restriction, self.clock.date(), unit['symbol']))
                 unit['short_sale_restriction'] = dict(reference=restriction['reference'],
                                                      waiting=short_sale_wait(state, unit, self.clock))
+                if not restriction['strict']:
+                    unit['short_sale_restriction']['closing_allowed'] = True
         for order in snapshot['orders']:
             row = self.venue.get(order['id'], {})
             order.update(send_state=row.get('send_state'), not_sent_reason=row.get('not_sent_reason'))
+            if order['id'] in disputed:
+                order.update(status='WAIT_ACK', issue='送單回報互相矛盾，保留原單待核對')
+                order.pop('rejection_message', None)
+            if row.get('command', {}).get('short_sale_reference'):
+                order['short_sale_reference'] = row['command']['short_sale_reference']
+            if row.get('sequence'):
+                order['sequence'] = row['sequence']
+            if row.get('command', {}).get('order_cond') in CREDIT_CONDITIONS:
+                order['sdk_condition'] = row.get('sdk_condition')
         held = {u['symbol'] for u in state['units'].values()
                 if not u.get('simulated_exit') and (u['opened'] > u['closed'] or u['state'] != 'CLOSED')}
         held.update(differences)

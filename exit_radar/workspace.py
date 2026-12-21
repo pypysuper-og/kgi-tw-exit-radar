@@ -22,7 +22,7 @@ from .prices import (DEFAULT_GUARD_TICKS, align, decimal, guard_ticks, is_etf, p
 from .journal import Journal
 from .recording import REPORT_EVIDENCE, Recorder
 from .market import retry_delay
-from .working_orders import cancellation_plan, working_rows
+from .working_orders import cancellation_plan, execution_average, working_rows
 from .order_options import WATCH_LIMIT, entry_options
 from .position_accounting import (average, entries, active_order, projected_cost, is_credit, position_key,
                                   CREDIT_CONDITIONS)
@@ -147,9 +147,17 @@ class Workspace:
         self.paper_depth = {}
         self.events = saved['events'] if saved else []
         self.faults = {}
-        self.contracts = saved['contracts'] if saved else (reference_data or self._contracts())
+        self.contracts = saved['contracts'] if saved else (reference_data if reference_data is not None else self._contracts())
         self.disposal = saved.get('disposal', []) if saved else []
         self.desired_subscriptions = set(saved.get('watch_symbols', self.contracts)) if saved else set(self.contracts)
+        # Older live books saved the demo trio without marking its origin. Only
+        # retire an intact seed, never a partial/custom list or an active position.
+        if live and saved and 'explicit_watch' not in saved:
+            seed = {'2330', '2317', '2454'}
+            if seed <= self.desired_subscriptions:
+                self.desired_subscriptions -= seed
+        if live:
+            self.desired_subscriptions.update(self.required_symbols())
         self.subscriptions = set(self.desired_subscriptions) if self.online else set()
         self.fresh_symbols = set() if self.recovered else set(self.quotes)
         self.external_holdings = saved.get('external_holdings', {}) if saved else {}
@@ -237,6 +245,16 @@ class Workspace:
         self._save()
         return dict(symbol=symbol)
 
+    def required_symbols(self):
+        state = self.state
+        active = {order['unit'] for order in state['orders'].values()
+                  if not order['terminal'] or order['filled'] != order['terminal_filled']}
+        required = {u['symbol'] for key, u in state['units'].items()
+                    if key in active or u['opened'] > u['closed']}
+        required.update(row['command']['symbol'] for row in self.venue.values()
+                        if not row.get('terminal') and row.get('command', {}).get('symbol'))
+        return required
+
     def _save(self):
         body = dict(source_kind=self.source_kind,
                     clock=self.clock.isoformat(), cursor=self.cursor, speed=self.speed,
@@ -245,6 +263,7 @@ class Workspace:
                     playing=self.playing, connection_generation=self.connection_generation,
                     venue_inventory=self.venue_inventory, external_holdings=self.external_holdings)
         body['watch_symbols'] = sorted(self.desired_subscriptions)
+        body['explicit_watch'] = True
         body['recording_context'] = self.recording_context
         self.journal.db.execute('INSERT OR REPLACE INTO demo VALUES(1, ?)',
                                 (json.dumps(body, ensure_ascii=False),))
@@ -324,6 +343,12 @@ class Workspace:
                 raise RuntimeError('本輪命令超過離線演練上限，請保留資料核對')
             cmd = self._commands.popleft()
             kind = cmd['kind']
+            if cmd.get('reason') == 'CLOSE_RESOLVED':
+                for event in self.events:
+                    prior = event.get('command', {})
+                    if prior.get('reason') == 'CLOSE_REMAINDER' and prior.get('unit') == cmd['unit']:
+                        event['resolved'] = True
+                kind = 'RECONCILED'
             self._log(kind, cmd.get('message') or {
                 'CREATE': '準備券商委託' if getattr(self, 'broker_execution', False) else '產生模擬委託',
                 'CANCEL': '要求撤銷券商委託' if getattr(self, 'broker_execution', False) else '撤銷模擬委託',
@@ -928,7 +953,9 @@ class Workspace:
                      'WAIT_ACK' if not order['broker_id'] else 'PARTIAL' if order['filled'] else 'WORKING')
             if order['terminal'] and order['filled'] != order['terminal_filled']:
                 status = 'WAIT_FILL_DETAILS'
+            average_fill = execution_average(self.venue.get(key, {}).get('executions', ()), order['filled'])
             orders.append(dict(id=key, **order, symbol=cmd.get('symbol'), side=cmd.get('side'),
+                               average_fill=average_fill,
                                created_at=cmd.get('at'),
                                **({'paper_fill': True} if cmd.get('paper_fill') else {}),
                                price=cmd.get('price'), price_type=cmd.get('price_type', 'LMT'),

@@ -22,6 +22,15 @@ def observed_exit_phase(phase, observed, now):
     return phase if phase in ('CONTINUOUS', 'LIMIT_ROD') else 'UNKNOWN'
 
 
+# Strategy labels describe the offsetting pair. The SDK accepts the regular
+# credit order conditions on create, even when history reports a DayTrade label.
+CREDIT_SEND = {'MARGIN_DayTrade': 'MARGIN', 'SHORT_DayTrade': 'SHORT_SELLING'}
+
+
+def send_condition(condition):
+    return CREDIT_SEND.get(condition, condition)
+
+
 def contract_for_day(contract, day, *, exit_only=False):
     day = str(day).replace('-', '')
     if contract and contract.get('etf_basis') == 'pending':

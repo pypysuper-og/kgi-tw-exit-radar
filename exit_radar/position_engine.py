@@ -14,9 +14,10 @@ from .position_accounting import (
 )
 from .prices import (
     DEFAULT_GUARD_TICKS, align, clamp, decimal, guard_ticks, limit_guard, move,
-    short_sale_limit, targets, timed_best_price, product_for,
+    targets, timed_best_price, product_for,
 )
 from .trading_time import stamp
+from .short_sales import effective_rule, minimum_price
 from .order_control import finish_manual_cancel
 from .working_orders import OPEN_CONTROLS
 
@@ -124,22 +125,30 @@ def action_blocked(state, symbol):
 def short_sale_restriction(state, unit, now):
     if unit.get('exit_cond') != 'SHORT_DayTrade':
         return None
-    restriction = state.get('short_sale_limits', {}).get(unit['symbol'])
-    if restriction and stamp(restriction['since']).date() == now.date():
-        return restriction
-    return None
+    symbol = unit['symbol']
+    contract = state.get('contracts', {}).get(symbol, {})
+    rejection = state.get('short_sale_limits', {}).get(symbol)
+    if rejection and stamp(rejection['since']).date() != now.date():
+        rejection = None
+    rule = effective_rule(contract, symbol, now.date(), rejection and rejection['reference'])
+    if rule:
+        rule['since'] = (rejection['since'] if rejection else
+                         now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat())
+    return rule
 
 
 def short_sale_wait(state, unit, now):
     restriction = short_sale_restriction(state, unit, now)
     if restriction is None:
         return False
+    if minimum_price(restriction, now.date(), unit['symbol']) > Decimal(unit['high']):
+        return True
+    if CLOSING_START <= now.time() < MARKET_CLOSE and not restriction['strict']:
+        return False
     quote = state['quotes'].get(unit['symbol'])
     if not quote or quote['trade_shares'] <= 0:
         return True
     reference = restriction['reference']
-    if short_sale_limit(reference, now.date(), symbol=unit['symbol']) > Decimal(unit['high']):
-        return True
     at = stamp(quote['at'])
     valid = (stamp(restriction['since']) < at <= now and at.date() == now.date()
              and Decimal(quote['last']) >= Decimal(reference))
@@ -393,9 +402,10 @@ class _EventTransition:
             if restriction:
                 reference = restriction['reference']
                 if purpose != 'TIMED_ROD':
-                    price = max(Decimal(price), short_sale_limit(reference, self.day, symbol=symbol))
+                    price = max(Decimal(price), minimum_price(restriction, self.day, symbol))
                 extras.update(short_sale_reference=reference,
-                              short_sale_trade_at=self.book['quotes'][symbol]['at'],
+                              short_sale_strict=restriction['strict'],
+                              short_sale_trade_at=self.book['quotes'].get(symbol, {}).get('at'),
                               quote_max_age=self.config['stale_seconds'])
         if purpose == 'STOP_ROD':
             extras['quote_at'] = basis['at']
@@ -454,7 +464,7 @@ class _EventTransition:
         depth = self.event.get('timed_depth', {}) if self.live_prices else self.book['quotes']
         close_side = 'LONG' if unit['side'] == 'SHORT' else 'SHORT'
         restriction = short_sale_restriction(self.book, unit, self.now)
-        minimum = (short_sale_limit(restriction['reference'], self.day, symbol=unit['symbol'])
+        minimum = (minimum_price(restriction, self.day, unit['symbol'])
                    if restriction else None)
         return timed_best_price(depth.get(unit['symbol']), close_side, self.now,
                                 self.config['stale_seconds'], unit['low'], unit['high'],
@@ -519,11 +529,28 @@ class _EventTransition:
         order_id = next(iter(outstanding), None)
         unit['exit'] = order_id
         restriction = short_sale_restriction(self.book, unit, self.now)
-        if (restriction and unit['intent'] != 'MANUAL' and shares > 0
-                and self.clock < MARKET_CLOSE and short_sale_wait(self.book, unit, self.now)):
+        daily = self.book['contracts'].get(unit['symbol'], {}).get('short_sale')
+        unavailable = (unit['exit_cond'] == 'SHORT_DayTrade' and daily and
+                       (daily['status'] in ('BANNED', 'UNKNOWN') or daily['day'] != self.day.strftime('%Y%m%d')))
+        if (unit['intent'] != 'MANUAL' and shares > 0 and self.clock < MARKET_CLOSE
+                and (unavailable or restriction and short_sale_wait(self.book, unit, self.now))):
+            if unit['intent'] == 'TP' and not order_id:
+                tp, sl = self._targets(unit)
+                unit.update(tp=str(unit.get('manual_take_profit', tp)), sl=str(sl))
+            unit.pop('stop_basis', None)
+            if restriction and (not unit.get('short_wait_at') or unit.get('short_resumed_at')):
+                unit['short_wait_at'] = self.at
+                unit.pop('short_resumed_at', None)
+            unit['state'] = 'SHORT_SALE_WAIT'
             if order_id and _open_qty(self.orders[order_id]) > shares:
                 self._request_cancel(order_id)
             return
+        # Record a genuine resumption separately from the closing auction exception.
+        if (restriction and unit.get('short_wait_at') and not unit.get('short_resumed_at')
+                and unit['intent'] != 'MANUAL' and shares > 0 and self.clock < CLOSING_START):
+            at = self.book['quotes'][unit['symbol']]['at']
+            if self._fresh(stamp(at)):
+                unit['short_resumed_at'] = self.at
         if order_id:
             self._maintain_exit(unit, order_id, phase, shares)
         else:
@@ -736,7 +763,7 @@ class _EventTransition:
                 and unit.get('exit_trigger', {}).get('reason') != 'LIMIT_GUARD')
 
     def _review_idle_order(self, unit):
-        if short_sale_wait(self.book, unit, self.now):
+        if unit.get('state') == 'SHORT_SALE_WAIT' or short_sale_wait(self.book, unit, self.now):
             return
         order_id = unit['exit']
         order = self.orders.get(order_id)
@@ -800,7 +827,9 @@ class _EventTransition:
         if order['terminal'] == 'REJECTED':
             if self.scoped:
                 unit['intent'] = 'MANUAL'
-            self._hold('出場委託被拒絕，禁止自動重送', unit['symbol'])
+            detail = order.get('rejection_message') or '券商拒絕新單'
+            unit['exit_rejection'] = detail
+            self._hold('出場委託被拒絕，禁止自動重送：' + detail, unit['symbol'])
             return
 
         if not automatic or order['purpose'] != 'IOC' or _remainder(unit) <= 0 or unit['intent'] == 'CLOSING':
@@ -963,6 +992,8 @@ class _EventTransition:
         if not order['terminal'] and total == order['qty']:
             order.update(terminal='FILLED', terminal_filled=total)
         self._finish_order(order_id)
+        if not _remainder(unit) and not self._has_entry(unit) and not self._working_exits(unit['ticket'], self.orders):
+            self._resolve_close_alert(unit)
         self._exit_step(unit)
 
     def _allocate_entry_fill(self, original, order, order_id, shares, price):
@@ -1042,6 +1073,8 @@ class _EventTransition:
                 self._observe_external_cancel(unit, purpose)
             if packet.get('explicit_cancel'):
                 order['explicit_cancel'] = True
+        if status == 'REJECTED' and packet.get('rejection_message'):
+            order['rejection_message'] = packet['rejection_message']
         order.update(terminal=status, terminal_filled=total)
         self._finish_order(order_id)
 
@@ -1163,7 +1196,8 @@ class _EventTransition:
             if (self.live_prices and timestamp <= opened_at
                     or self.event.get('retained_trade') and stamp(quote['recorded_at']) < opened_at):
                 return
-        if unit['sl'] is None and short_sale_restriction(self.book, unit, self.now):
+        if (unit.get('state') == 'SHORT_SALE_WAIT' or
+                unit['sl'] is None and short_sale_restriction(self.book, unit, self.now)):
             self._exit_step(unit)
         last = Decimal(quote['last'])
         if last <= 0 or quote['trade_shares'] <= 0 or unit['sl'] is None:
@@ -1320,6 +1354,14 @@ class _EventTransition:
             raise ValueError('持倉與已平倉成本歸屬不一致')
         unit.update({field: observed[field] for field in ('notional', 'cost_basis', 'closed_basis')})
         unit.update(opened=acquired, closed=disposed, exit=next(iter(exits), None))
+        if acquired and acquired == disposed and not exits and not self._has_entry(unit):
+            unit['state'] = 'CLOSED'
+            self._resolve_close_alert(unit)
+
+    def _resolve_close_alert(self, unit):
+        if unit.pop('close_warned', False):
+            self._alert('收盤後成交已核對，剩餘股數為零', reason='CLOSE_RESOLVED',
+                        symbol=unit['symbol'], unit=unit['ticket'], shares=0)
 
     def _refresh_limits(self, unit):
         product = self.book['contracts'].get(unit['symbol'])
