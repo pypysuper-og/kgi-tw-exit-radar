@@ -13,7 +13,11 @@
   }
   toggle.hidden = false;
   document.documentElement.classList.add('enhanced');
-  toggle.addEventListener('click', () => setMenu(!nav.classList.contains('is-open')));
+  toggle.addEventListener('click', event => {
+    const open = !nav.classList.contains('is-open');
+    setMenu(open);
+    if (open && event.detail === 0) one('#nav-sections a').focus();
+  });
   mobile.addEventListener('change', () => setMenu(false));
   document.addEventListener('click', event => {
     if (!toggle.contains(event.target)) setMenu(false);
@@ -27,7 +31,7 @@
       toggle.focus();
     }
   });
-  const sections = all('#navigation a').map(link => [link, one(link.hash)]);
+  const sections = all('#navigation a[href^="#"]').map(link => [link, one(link.hash)]);
   function highlight() {
     const current = sections.filter(([,section]) => section.getBoundingClientRect().top <= innerHeight * 0.36).at(-1);
     for (const [link] of sections) {

@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 550" fill="none">
+  <defs>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#d4ebfa" stop-opacity="0"/>
+      <stop offset="1" stop-color="#d9f3f6" stop-opacity=".64"/>
+    </linearGradient>
+    <radialGradient id="glass" cx=".38" cy=".25" r=".82">
+      <stop stop-color="#fff" stop-opacity=".72"/>
+      <stop offset=".68" stop-color="#e5f6ff" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#a7d6ed" stop-opacity=".45"/>
+    </radialGradient>
+    <g id="bead" stroke="#b9d9ea">
+      <circle r="34" fill="url(#glass)"/>
+      <path d="M-25-6a26 26 0 0 1 14-17" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+      <circle cx="-4" cy="-25" r="2" fill="white" stroke="none"/>
+    </g>
+  </defs>
+  <path fill="url(#water)" d="M0 282q260-93 476 40t454 39 670-141v330H0Z"/>
+  <g opacity=".64">
+    <use href="#bead" transform="translate(48 118) scale(.55)"/>
+    <use href="#bead" transform="translate(96 180) scale(.29)"/>
+    <use href="#bead" transform="translate(21 259) scale(1.63)"/>
+    <use href="#bead" transform="translate(98 386) scale(.74)"/>
+    <use href="#bead" transform="translate(162 445) scale(.38)"/>
+    <use href="#bead" transform="translate(196 497) scale(.85)"/>
+    <use href="#bead" transform="translate(1510 45) scale(.34)"/>
+    <use href="#bead" transform="translate(1560 98) scale(.59)"/>
+    <use href="#bead" transform="translate(1501 211) scale(1.12)"/>
+    <use href="#bead" transform="translate(1586 270) scale(.47)"/>
+    <use href="#bead" transform="translate(1554 388) scale(2.06)"/>
+    <use href="#bead" transform="translate(1440 477) scale(.65)"/>
+  </g>
+</svg>

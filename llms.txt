@@ -7,6 +7,10 @@
 ## 體驗與操作
 
 - [日內出場雷達產品介紹](https://pypysuper-og.github.io/kgi-tw-exit-radar/) 繁體中文工作台導覽。
+- [快速上手圖解](https://pypysuper-og.github.io/kgi-tw-exit-radar/guide.html) 可切換預設與財神主題，從 90 秒放映展示認識操作介面。圖中帳號、商品、委託與成交均為示例。
+- [本機演練](https://pypysuper-og.github.io/kgi-tw-exit-radar/guide.html#practice) 用指定價建立模擬部位，查看出場目標，再到帳本確認模擬成交。
+- [真實部位・模擬出場](https://pypysuper-og.github.io/kgi-tw-exit-radar/guide.html#hybrid) 登入後讀取所選帳號的當日成交和庫存，對照本機模擬出場紀錄。程式不會送單、撤單或改變券商庫存。
+- [實單模式](https://pypysuper-og.github.io/kgi-tw-exit-radar/guide.html#live) 正式環境確認帳號、核對通過後，符合出場條件會自動送出真實委託。依單號核對委託與成交回報，確認剩餘股數。
 - [試玩自動出場](https://pypysuper-og.github.io/kgi-tw-exit-radar/#try) 虛構商品 DEMO-01 的一張多單，成本 80 元，示意停利價 81.60 元、停損價 78.40 元。可分步了解條件觸發、送出委託和成交回報。網頁不連接券商。
 - [30 秒工作台導覽與文字稿](https://pypysuper-og.github.io/kgi-tw-exit-radar/#tour) 使用虛構商品與合成行情示範進場、停利、重新進場及停損。
 - [示範影片](https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/exit-radar.mp4) 財神主題，無聲 MP4。

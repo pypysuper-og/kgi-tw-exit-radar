@@ -49,6 +49,11 @@
       },
       "hasPart": [
         {
+          "@type": "WebPage",
+          "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/guide.html",
+          "name": "日內出場雷達快速上手圖解"
+        },
+        {
           "@id": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#faq"
         },
         {
@@ -236,15 +241,21 @@
     <symbol id="ico-menu" viewBox="0 0 24 24"><path d="M3 7h18M3 17h18"/></symbol>
     <symbol id="ico-close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
     <symbol id="ico-code" viewBox="0 0 24 24"><path d="m7 6-5 6 5 6M17 6l5 6-5 6M14 3l-4 18"/></symbol>
+    <symbol id="ico-guide" viewBox="0 0 24 24"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1Zm0 0v14M5 9h4m-4 4h3m7-4h4m-4 4h3"/></symbol>
     <symbol id="ico-windows" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 2h9.3v9.3H2zm10.7 0H22v9.3h-9.3zM2 12.7h9.3V22H2zm10.7 0H22V22h-9.3z"/></symbol>
     <symbol id="ico-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
   </svg>
   <header class="masthead">
     <div class="wrap nav-inner">
       <a class="brand" href="#home" aria-label="日內出場雷達 feat. SuperPy 首頁"><img src="assets/symbol.svg" width="46" height="46" alt=""><span>日內出場雷達</span><em>feat. <b>SuperPy</b></em></a>
-      <nav aria-label="本頁導覽" id="navigation"><a href="#try">試玩出場</a><a href="#tour">工作台導覽</a><a href="#modes">使用模式</a><a href="#faq">常見問題</a><a class="narrow" href="#start">下載與安裝</a></nav>
-      <a class="repo" href="https://github.com/pypysuper-og/kgi-tw-exit-radar"><svg class="icon " aria-hidden="true"><use href="#ico-code"/></svg> GitHub <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a>
-      <button class="toggle" type="button" aria-label="開啟導覽" aria-expanded="false" aria-controls="navigation" hidden><svg class="icon " aria-hidden="true"><use href="#ico-menu"/></svg><svg class="icon " aria-hidden="true"><use href="#ico-close"/></svg></button>
+      <nav aria-label="網站導覽" id="navigation">
+        <div id="nav-sections">
+          <a href="#try">試玩出場</a><a href="#tour">工作台導覽</a><a href="#modes">使用模式</a><a href="#faq">常見問題</a><a class="narrow" href="#start">下載與安裝</a>
+          <a class="repo" href="https://github.com/pypysuper-og/kgi-tw-exit-radar"><svg class="icon" aria-hidden="true"><use href="#ico-code"/></svg> GitHub <svg class="icon" aria-hidden="true"><use href="#ico-external"/></svg></a>
+        </div>
+        <a class="guide-cta" href="guide.html"><svg class="icon" aria-hidden="true"><use href="#ico-guide"/></svg>快速上手圖解</a>
+        <button class="toggle" type="button" aria-label="開啟導覽" aria-expanded="false" aria-controls="nav-sections" hidden><svg class="icon" aria-hidden="true"><use href="#ico-menu"/></svg><svg class="icon" aria-hidden="true"><use href="#ico-close"/></svg></button>
+      </nav>
     </div>
   </header>
   <main id="main">
@@ -294,7 +305,7 @@
           </div>
         </div>
         <ol class="steps" aria-label="出場流程"><li aria-current="step">監控部位</li><li>條件觸發</li><li>送出委託</li><li>成交回報</li></ol>
-        <p class="caption">此處分步示範程式出場。實單模式啟用自動監控後，條件符合時程式會依設定送單。觸發不代表成交。</p>
+        <p class="caption">這裡只示範出場流程。實單模式在正式環境確認帳號、核對通過後，符合出場條件就會自動送單。觸發不代表成交。</p>
       </div>
     </section>
 
@@ -319,6 +330,7 @@
         <div class="film-notes">
           <details><summary>閱讀影片文字稿 <svg class="icon " aria-hidden="true"><use href="#ico-down"/></svg></summary><p>第 0 至 12 秒，模擬甲已成交，模擬乙與模擬丙陸續加入監控。每筆部位都會顯示多空方向、現價與損益試算。第 13 至 21 秒，模擬甲收到模擬停利成交回報，從畫面淡出，模擬丁加入。第 22 至 30 秒，模擬甲重新買進一張。模擬乙停損出場，兩筆結果都留在出場摘要。</p><p class="view-shots"><a href="assets/open.webp">看進場畫面 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a><a href="assets/close.webp">看停利畫面 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a></p></details>
           <a href="assets/positions.webp">看工作台大圖 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a>
+          <a class="guide-link" href="guide.html?theme=caishen">看財神版操作圖解 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
         </div>
       </div>
     </section>
@@ -344,9 +356,9 @@
           <caption class="sr">台股半自動交易工作台的三種執行模式</caption>
           <thead><tr><th scope="col">執行模式</th><th scope="col">行情與部位</th><th scope="col">條件觸發後</th></tr></thead>
           <tbody>
-            <tr><th scope="row">本機演練</th><td data-label="行情與部位">用合成行情或回放練習，模擬下單或指定價建倉。也能另行登入接即時行情。</td><td data-label="條件觸發後">只在電腦內模擬，不送券商。</td></tr>
-            <tr><th scope="row">真實部位・模擬出場</th><td data-label="行情與部位">透過 SuperPy 登入，讀取所選帳號的實際部位與行情。</td><td data-label="條件觸發後">只記錄模擬結果，保留實際庫存。</td></tr>
-            <tr><th scope="row">實單模式</th><td data-label="行情與部位">完成權限與憑證設定，登入後核對帳號、成交和庫存，再啟用監控。</td><td data-label="條件觸發後"><strong>正式環境會送出真實委託。</strong>成交與剩餘部位以券商回報為準。</td></tr>
+            <tr><th scope="row">本機演練<a class="mode-guide" href="guide.html#practice" aria-label="看本機演練操作圖解">看操作圖解 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a></th><td data-label="行情與部位">用合成行情或回放練習，模擬下單或指定價建倉。也能另行登入接即時行情。</td><td data-label="條件觸發後">只在電腦內模擬，不送券商。</td></tr>
+            <tr><th scope="row">真實部位・模擬出場<a class="mode-guide" href="guide.html#hybrid" aria-label="看真實部位・模擬出場操作圖解">看操作圖解 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a></th><td data-label="行情與部位">透過 SuperPy 登入，核對所選帳號的當日整股成交和庫存。</td><td data-label="條件觸發後">只在本機記錄出場訊號，保留券商庫存。不送單、不撤單。</td></tr>
+            <tr><th scope="row">實單模式<a class="mode-guide" href="guide.html#live" aria-label="看實單模式操作圖解">看操作圖解 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a></th><td data-label="行情與部位">備妥電子交易權限與憑證。登入並確認證券帳號後，程式核對成交、委託和庫存，通過後自動監控。</td><td data-label="條件觸發後"><strong>正式環境會送出真實委託。</strong>成交與剩餘部位以券商回報為準。</td></tr>
           </tbody>
         </table>
         <p class="caption">模擬結果僅供了解操作流程。實際委託可能部分成交或未成交，請持續確認連線、在途委託與剩餘部位。</p>
@@ -401,7 +413,7 @@
       <div class="wrap getting-started">
         <div>
           <h2 id="start-title">先看一輪，<span>再親手試一筆。</span></h2>
-          <p>下載「日內出場雷達」，先用合成行情練習。</p>
+          <p>下載「日內出場雷達」，跟著<a class="guide-link" href="guide.html">快速上手圖解</a>練習。</p>
           <div class="buttons"><a class="btn gold" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.8/Exit-Radar-0.7.8.zip" data-download><svg class="icon " aria-hidden="true"><use href="#ico-download"/></svg>下載範例程式</a><a class="release" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/tag/v0.7.8">版本說明 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a></div>
           <p class="meta"><svg class="icon " aria-hidden="true"><use href="#ico-windows"/></svg>Windows 11 x64 <i></i> v0.7.8 <i></i> ZIP</p>
         </div>

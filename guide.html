@@ -1,0 +1,363 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>日內出場雷達 feat. SuperPy｜快速上手圖解</title>
+  <meta name="description" content="用預設泡泡或財神錦囊看懂日內出場雷達。從 90 秒展示開始，跟著圖解操作本機演練、真實部位・模擬出場與實單模式，學會分辨模擬訊號、委託和成交回報。">
+  <meta name="author" content="pypysuper-og">
+  <meta name="theme-color" content="#0b284d">
+  <link rel="canonical" href="https://pypysuper-og.github.io/kgi-tw-exit-radar/guide.html">
+  <link rel="icon" type="image/svg+xml" href="assets/symbol.svg">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="zh_TW">
+  <meta property="og:title" content="日內出場雷達 feat. SuperPy｜快速上手圖解">
+  <meta property="og:description" content="先看 90 秒展示，再選本機演練、真實部位・模擬出場或實單模式。兩種主題都能逐步看圖，核對出場結果。">
+  <meta property="og:url" content="https://pypysuper-og.github.io/kgi-tw-exit-radar/guide.html">
+  <meta property="og:image" content="https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/share.jpg">
+  <link rel="stylesheet" href="guide.css">
+  <script defer blocking="render" src="guide.js"></script>
+</head>
+<body>
+  <svg class="symbols" width="0" height="0" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="15" rx="3"/><path d="M8 21h8m-4-3v3"/><path d="m10 7 5 3.5-5 3.5z" stroke-width="1.5" fill="currentColor"/></symbol>
+    <symbol id="cursor" viewBox="0 0 24 24"><path d="M10 10 14.7 22l2-5.3L22 15zM5 2v6M2 5h6M6.5 11.5 4 14M11.5 6.5 14 4"/></symbol>
+    <symbol id="record" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="19" rx="2.5"/><path d="M9 3V1.5m6 1.5V1.5M8.5 8h7m-7 6 2.5 2.5 5-5"/></symbol>
+    <symbol id="broker" viewBox="0 0 24 24"><path d="M3 9h18L12 3 3 9Zm3 3v6m6-6v6m6-6v6M3 21h18"/></symbol>
+    <symbol id="warning" viewBox="0 0 24 24"><path d="M10.4 4.2a1.84 1.84 0 0 1 3.2 0l8.1 14a1.85 1.85 0 0 1-1.6 2.8H3.9a1.85 1.85 0 0 1-1.6-2.8zM12 9v5m0 3v.3"/></symbol>
+    <symbol id="zoom" viewBox="0 0 24 24"><circle cx="10.4" cy="10.4" r="7.5"/><path d="m16 16 5 5M7 10.5h7M10.5 7v7"/></symbol>
+    <symbol id="reduce" viewBox="0 0 24 24"><circle cx="10.4" cy="10.4" r="7.5"/><path d="m16 16 5 5M7 10.5h7"/></symbol>
+    <symbol id="dismiss" viewBox="0 0 24 24"><path d="M5 5 19 19M19 5 5 19"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M11 11h1v6m-1 0h2m-1-10v.3"/></symbol>
+    <symbol id="bubble" viewBox="0 0 24 24"><circle cx="9.5" cy="14" r="7"/><path d="M6 13a4 4 0 0 1 2.5-2.7"/><circle cx="17.5" cy="5.5" r="3.3"/><circle cx="20" cy="15" r="1.4" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="home" viewBox="0 0 24 24"><path d="m2 11 10-8 10 8M5 9v11h5v-6h4v6h5V9"/></symbol>
+  </svg>
+  <header class="mast">
+    <div class="wrap bar">
+      <h1>
+        <a class="project-link" href="index.html" title="回專案首頁" aria-label="日內出場雷達 feat. SuperPy，回專案首頁">
+          <svg class="mark plain" viewBox="0 0 64 64" aria-hidden="true" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 24 8 8l17 7m18 0 15-7-5 18" fill="#d9f3ff" stroke="#9edffc" stroke-width="2.5"/>
+            <circle cx="31" cy="34" r="22" fill="#164978" stroke="#a6e6ff" stroke-width="2.8"/>
+            <path d="M16 30a16 16 0 0 1 11-11M6 38l7 1m-8 7 9-2m36-5 8-1m-8 6 9 2" stroke="#a6e6ff" stroke-width="2.6"/>
+            <path d="m18 43 9-10 7 6 10-13m-8 0h8v8" stroke="#fff" stroke-width="3.4"/>
+          </svg>
+          <img class="mark festive" src="assets/guide/mascot.webp" width="56" height="56" alt="">
+          <span class="product">日內出場雷達 <em>feat. <b>SuperPy</b></em></span>
+        </a>
+        <span class="title">快速上手圖解</span>
+      </h1>
+      <fieldset class="skins">
+        <legend class="sr">圖解主題</legend>
+        <label><input class="sr" type="radio" name="theme" id="default" value="default" checked autocomplete="off">
+          <span><svg class="icon" aria-hidden="true" focusable="false"><use href="#bubble"/></svg>預設</span>
+        </label>
+        <label><input class="sr" type="radio" name="theme" id="caishen" value="caishen" autocomplete="off">
+          <span><img src="assets/purse.webp" width="26" height="26" alt="">財神</span>
+        </label>
+      </fieldset>
+      <a class="home" href="index.html" aria-label="回專案首頁"><svg class="icon" aria-hidden="true" focusable="false"><use href="#home"/></svg><span>專案首頁</span></a>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="guide-nav">
+      <nav aria-label="快速上手章節">
+        <a href="#demo"><svg class="icon" aria-hidden="true"><use href="#screen"/></svg><span>放映展示<small>90 秒示範・免登入</small></span></a>
+        <a href="#practice" data-also="exit"><svg class="icon" aria-hidden="true"><use href="#cursor"/></svg><span>本機演練<small>模擬部位・本機撮合</small></span></a>
+        <a href="#hybrid"><svg class="icon" aria-hidden="true"><use href="#record"/></svg><span>真實部位・模擬出場<small>讀取實際成交・不送單</small></span></a>
+        <a href="#live"><svg class="icon" aria-hidden="true"><use href="#broker"/></svg><span>實單模式<small>正式環境會送單</small></span></a>
+      </nav>
+      <div class="key"><span>模擬畫面</span><span><i aria-hidden="true"></i>黃框標示重點</span><span class="enhanced" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#zoom"/></svg>點圖放大</span></div>
+    </div>
+
+    <section id="demo" aria-labelledby="demo-title" tabindex="-1">
+      <h2 id="demo-title" class="sr">放映展示</h2>
+      <div class="demo-layout">
+        <div class="left">
+          <article>
+            <h3><span class="number">1</span>開啟工作台，選個外觀</h3>
+            <p><a class="get" href="index.html#start">下載 ZIP</a> 並完整解壓縮，雙擊 <strong>start.cmd</strong>。保留預設外觀，或在右上角開啟<strong>「Q 版財神爺」</strong>。</p>
+            <figure class="shot theme" data-focus-x="1">
+              <img class="plain" src="assets/guide/default-theme.webp" width="1568" height="284" alt="啟動畫面右上角的外觀開關，目前為預設外觀">
+              <img class="festive" src="assets/guide/caishen-theme.webp" width="1568" height="416" alt="啟動畫面右上角開啟 Q 版財神爺主題">
+            </figure>
+          </article>
+          <article>
+            <h3><span class="number">2</span>播放 90 秒示範</h3>
+            <p>按三種模式下方的<strong>「Demo 放映展示」</strong>，再按<strong>「開始放映」</strong>。示範使用合成行情，免登入。</p>
+            <figure class="shot demo">
+              <img class="plain" src="assets/guide/default-demo.webp" width="1568" height="200" alt="三種模式下方的「Demo 放映展示」按鈕">
+              <img class="festive" src="assets/guide/caishen-demo.webp" width="1568" height="200" alt="三種模式下方的「Demo 放映展示」按鈕">
+            </figure>
+            <figure class="shot start">
+              <img class="plain" src="assets/guide/default-start.webp" width="920" height="300" alt="放映封面中央的「開始放映」按鈕">
+              <img class="festive" src="assets/guide/caishen-start.webp" width="920" height="300" alt="放映封面中央的「開始放映」按鈕">
+            </figure>
+          </article>
+        </div>
+        <article class="compare">
+          <h3><span class="number">3</span>對照停利前後的持倉</h3>
+          <p><span class="plain">一顆泡泡</span><span class="festive">一個錦囊</span>代表一筆持倉。對照下方兩個時間點，看看<strong>模擬甲</strong>在第 18 秒停利出場後，持倉如何從三筆減為兩筆。</p>
+          <div class="frames">
+            <figure class="shot show">
+              <img class="plain" src="assets/guide/default-show.webp" width="2088" height="1016" alt="第 14 秒，三顆動物泡泡分別代表模擬甲、乙、丙的持倉">
+              <img class="festive" src="assets/guide/caishen-show.webp" width="2088" height="1016" alt="第 14 秒，三個錦囊分別代表模擬甲、乙、丙的持倉">
+            </figure>
+            <figure class="shot after" data-focus-x="0.5">
+              <img class="plain" src="assets/guide/default-after.webp" width="2088" height="1016" alt="第 20 秒，模擬甲已停利出場，還有模擬乙與模擬丙兩筆持倉">
+              <img class="festive" src="assets/guide/caishen-after.webp" width="2088" height="1016" alt="第 20 秒，模擬甲已停利出場，還有模擬乙與模擬丙兩筆持倉">
+            </figure>
+          </div>
+          <div class="timeline" role="group" aria-label="切換示範畫面" hidden>
+            <button type="button" aria-pressed="true" data-frame="show"><time datetime="PT14S">00:14</time> 三筆持倉</button>
+            <span aria-hidden="true"></span>
+            <button type="button" aria-pressed="false" data-frame="after"><time datetime="PT20S">00:20</time> 停利後剩兩筆</button>
+          </div>
+        </article>
+      </div>
+      <footer class="carry">
+          <p><svg class="icon" aria-hidden="true" focusable="false"><use href="#info"/></svg><span>首次啟動需連網準備環境。放映展示只能觀看，想親手操作請選「本機演練」。</span></p>
+          <div class="journey">
+
+            <a class="next" href="#practice">本機演練<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></a>
+          </div>
+        </footer>
+    </section>
+
+    <div class="practice-steps" role="group" aria-label="本機演練步驟">
+      <a href="#practice">建立模擬部位</a><span aria-hidden="true">→</span><a href="#exit">確認模擬出場</a>
+    </div>
+    <section id="practice" aria-labelledby="practice-title" tabindex="-1">
+      <h2 id="practice-title" class="sr">本機演練</h2>
+      <div class="practice-layout">
+        <div class="left">
+          <article>
+            <h3><span class="number">1</span>選擇本機演練</h3>
+            <p>選中間的<strong>「本機演練」</strong>，免登入就能用合成行情練習。若正在看展示，先按右上角的<strong>「返回模式選擇」</strong>。</p>
+            <figure class="shot return">
+              <img class="plain" src="assets/guide/default-return.webp" width="636" height="148" alt="放映畫面右上角的「返回模式選擇」按鈕">
+              <img class="festive" src="assets/guide/caishen-return.webp" width="636" height="148" alt="放映畫面右上角的「返回模式選擇」按鈕">
+            </figure>
+            <figure class="shot modes" data-focus-x="0.5">
+              <img class="plain" src="assets/guide/default-modes.webp" width="1568" height="608" alt="選擇啟動模式時，按中間的「本機演練」">
+              <img class="festive" src="assets/guide/caishen-modes.webp" width="1568" height="608" alt="選擇啟動模式時，按中間的「本機演練」">
+            </figure>
+          </article>
+          <article>
+            <h3><span class="number">2</span>展開進場區</h3>
+            <p>在「部位監控」右上角按<strong>「＋ 新增進場委託」</strong>，展開左側的「本機進場」。</p>
+            <figure class="shot entry" data-focus-x="1">
+              <img class="plain" src="assets/guide/default-entry.webp" width="806" height="234" alt="部位監控右上角的「＋ 新增進場委託」按鈕">
+              <img class="festive" src="assets/guide/caishen-entry.webp" width="806" height="234" alt="部位監控右上角的「＋ 新增進場委託」按鈕">
+            </figure>
+          </article>
+        </div>
+        <article class="build">
+          <h3><span class="number">3</span>指定價格，建立一張模擬多單</h3>
+          <div class="form-layout">
+            <figure class="shot form">
+              <img class="plain" src="assets/guide/default-form.webp" width="620" height="1044" alt="指定價建倉，模擬甲做多 1 張、指定成交價 100 元，按「建立模擬部位」">
+              <img class="festive" src="assets/guide/caishen-form.webp" width="620" height="1044" alt="指定價建倉，模擬甲做多 1 張、指定成交價 100 元，按「建立模擬部位」">
+            </figure>
+            <div class="directions">
+              <p>按<strong>「指定價建倉」</strong>，從清單選擇最新價為 <strong>100 元</strong>的商品。</p>
+              <p>選<strong>「現股當沖」</strong>和<strong>「做多」</strong>，建倉張數填 <strong>1</strong>，指定成交價填 <strong>100</strong>。</p>
+              <p>核對試算價格後，按<strong>「建立模擬部位」</strong>。監控畫面就會出現一<span class="plain">顆泡泡</span><span class="festive">個錦囊</span>。</p>
+            </div>
+          </div>
+        </article>
+      </div>
+      <footer class="carry">
+          <p><svg class="icon" aria-hidden="true" focusable="false"><use href="#info"/></svg><span>本例從新帳本的預設行情開始。圖中的 DEMO-01（模擬甲）是虛構名稱，程式會顯示實際商品清單。</span></p>
+          <div class="journey">
+            <a class="back" href="#demo"><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg>放映展示</a>
+            <a class="next" href="#exit">確認出場<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></a>
+          </div>
+        </footer>
+    </section>
+
+    <section id="exit" aria-labelledby="exit-title" tabindex="-1">
+      <h2 id="exit-title" class="sr">本機演練・確認模擬出場</h2>
+      <div class="exit-layout">
+        <article class="run">
+          <h3><span class="number">1</span>啟動合成行情</h3>
+          <p>按「部位監控」右下角的<strong>「啟動行情」</strong>，觀察成交價與損益變化。想逐筆看，可先暫停再按<strong>「下一筆」</strong>。</p>
+          <figure class="shot play">
+              <img class="plain" src="assets/guide/default-play.webp" width="664" height="152" alt="部位監控右下角的「啟動行情」與「下一筆」按鈕">
+              <img class="festive" src="assets/guide/caishen-play.webp" width="664" height="152" alt="部位監控右下角的「啟動行情」與「下一筆」按鈕">
+            </figure>
+        </article>
+        <article class="inspect">
+          <h3><span class="number">2</span>點<span class="plain">泡泡</span><span class="festive">錦囊</span>看出場目標</h3>
+          <p>點模擬甲的<span class="plain">泡泡</span><span class="festive">錦囊</span>，核對均價與<strong>出場目標</strong>。這筆均價為 100 元，停利 103.50 元、停損 97.40 元。</p>
+          <div class="details">
+            <figure class="shot holding">
+              <img class="plain" src="assets/guide/default-holding.webp" width="664" height="560" alt="模擬甲的貓咪泡泡顯示現股 1 張，成交價 101.50 元，等待停利或停損觸價">
+              <img class="festive" src="assets/guide/caishen-holding.webp" width="664" height="560" alt="模擬甲的錦囊顯示現股 1 張，成交價 101.50 元，等待停利或停損觸價">
+            </figure>
+            <figure class="shot target">
+              <img class="plain" src="assets/guide/default-target.webp" width="720" height="306" alt="剩餘部位 1,000 股，均價 100 元，出場目標為停利 103.50 元、停損 97.40 元">
+              <img class="festive" src="assets/guide/caishen-target.webp" width="720" height="306" alt="剩餘部位 1,000 股，均價 100 元，出場目標為停利 103.50 元、停損 97.40 元">
+            </figure>
+          </div>
+        </article>
+        <article class="result">
+          <h3><span class="number">3</span>在帳本確認成交</h3>
+          <p>等模擬出場成交後，打開<strong>「帳本與紀錄」</strong>，選<strong>「成交了結」</strong>。本例已平 1,000 股，出場均價 103.50 元，狀態為<strong>「已確認了結」</strong>。</p>
+          <figure class="shot ledger">
+              <img class="plain" src="assets/guide/default-ledger.webp" width="2132" height="390" alt="帳本與紀錄的「成交了結」頁，模擬甲已平 1,000 股，出場均價 103.50 元，狀態為已確認了結">
+              <img class="festive" src="assets/guide/caishen-ledger.webp" width="2132" height="390" alt="帳本與紀錄的「成交了結」頁，模擬甲已平 1,000 股，出場均價 103.50 元，狀態為已確認了結">
+            </figure>
+        </article>
+      </div>
+      <footer class="carry">
+          <p><svg class="icon" aria-hidden="true" focusable="false"><use href="#info"/></svg><span>觸價後仍要等成交回報。這裡的損益是本機試算，沒有送出真實委託。</span></p>
+          <div class="journey">
+            <a class="back" href="#practice"><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg>本機演練</a>
+          <a class="next" href="#hybrid">真實部位・模擬出場<svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></a>
+          </div>
+        </footer>
+    </section>
+
+    <section id="hybrid" aria-labelledby="hybrid-title" tabindex="-1">
+      <h2 id="hybrid-title" class="sr">真實部位・模擬出場</h2>
+      <div class="account-layout">
+        <div class="left">
+          <article>
+            <h3><span class="number">1</span>選左側「真實部位・模擬出場」</h3>
+            <p>想用今天的真實成交試看出場時機，請選這一項。雷達會讀取券商資料，<strong>不會送單或撤單</strong>。</p>
+            <figure class="shot choose-hybrid">
+              <img class="plain" src="assets/guide/default-choose-hybrid.webp" width="1568" height="608" alt="啟動模式左側的「真實部位・模擬出場」，標示券商帳務唯讀">
+              <img class="festive" src="assets/guide/caishen-choose-hybrid.webp" width="1568" height="608" alt="啟動模式左側的「真實部位・模擬出場」，標示券商帳務唯讀">
+            </figure>
+          </article>
+          <article>
+            <h3><span class="number">2</span>登入並選擇要監控的帳號</h3>
+            <p>開通 SuperPy API 並備妥憑證後，在自動開啟的視窗按<strong>「登入並驗證憑證」</strong>。核對證券帳號，再按<strong>「確認帳號並返回工作台」</strong>。</p>
+            <div class="login-pair">
+              <figure class="shot login">
+                <img class="plain" src="assets/guide/default-login.webp" width="700" height="552" alt="真實部位使用正式帳號。在桌面工作台填寫登入資料，按「登入並驗證憑證」">
+                <img class="festive" src="assets/guide/caishen-login.webp" width="700" height="552" alt="真實部位使用正式帳號。在桌面工作台填寫登入資料，按「登入並驗證憑證」">
+              </figure>
+              <div>
+                <figure class="shot account">
+                  <img class="plain" src="assets/guide/default-account.webp" width="700" height="264" alt="核對證券帳號後，按「確認帳號並返回工作台」。圖中為示意帳號 A">
+                  <img class="festive" src="assets/guide/caishen-account.webp" width="700" height="264" alt="核對證券帳號後，按「確認帳號並返回工作台」。圖中為示意帳號 A">
+                </figure>
+                <figure class="shot readonly">
+                  <img class="plain" src="assets/guide/default-readonly.webp" width="550" height="64" alt="主畫面左上顯示真實部位已核對，模擬出場監控中，券商委託唯讀">
+                  <img class="festive" src="assets/guide/caishen-readonly.webp" width="550" height="64" alt="主畫面左上顯示真實部位已核對，模擬出場監控中，券商委託唯讀">
+                </figure>
+              </div>
+            </div>
+          </article>
+        </div>
+        <article class="check-result">
+          <h3><span class="number">3</span>比對模擬出場紀錄與券商庫存</h3>
+          <p>左上角顯示<strong>「模擬出場監控中」</strong>後，從手機或其他平台進場的當日整股成交，核對通過就會顯示在「部位監控」。這裡沒有進場區。</p>
+          <p>本例的 DEMO-01 在 103.50 元觸發停利，畫面會提示<strong>「已模擬出場」</strong>。</p>
+          <figure class="shot notice">
+            <img class="plain" src="assets/guide/default-notice.webp" width="942" height="156" alt="DEMO-01 現股 1,000 股停利，提示已模擬出場、未送券商委託">
+            <img class="festive" src="assets/guide/caishen-notice.webp" width="942" height="156" alt="DEMO-01 現股 1,000 股停利，提示已模擬出場、未送券商委託">
+          </figure>
+          <p>展開「部位監控」中的<strong>「模擬出場紀錄」</strong>。上方是券商查到的庫存，下方是這次的出場訊號。</p>
+          <figure class="shot inventory">
+            <img class="plain" src="assets/guide/default-inventory.webp" width="1358" height="408" alt="本機已模擬出場，觸發參考價 103.50 元。券商現股整股庫存仍有 DEMO-01 共 1,000 股">
+            <img class="festive" src="assets/guide/caishen-inventory.webp" width="1358" height="408" alt="本機已模擬出場，觸發參考價 103.50 元。券商現股整股庫存仍有 DEMO-01 共 1,000 股">
+          </figure>
+          <p class="outcome">即使<span class="plain">泡泡</span><span class="festive">錦囊</span>消失，券商仍有 <strong>1,000 股</strong>。103.50 元是觸發參考價，這筆持股仍需自行管理。</p>
+        </article>
+      </div>
+      <footer class="carry">
+        <p><svg class="icon" aria-hidden="true"><use href="#info"/></svg><span>要切換模式，先核對委託和庫存，再結束程式、重新開啟。再次登入同一帳號時，已模擬出場的紀錄會保留。</span></p>
+        <div class="journey">
+          <a class="back" href="#exit"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>確認模擬出場</a>
+          <a class="next" href="#live">實單模式<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+      </footer>
+    </section>
+
+    <section id="live" aria-labelledby="live-title" tabindex="-1">
+      <h2 id="live-title" class="sr">實單模式</h2>
+      <p class="live-warning"><svg class="icon" aria-hidden="true"><use href="#warning"/></svg><span><strong>正式環境會自動送單。</strong>確認帳號、核對通過後，符合出場條件就會送出真實委託，無須另按啟動鍵。只想觀察訊號，請選<a href="#hybrid">真實部位・模擬出場</a>。</span></p>
+      <div class="account-layout">
+        <div class="left">
+          <article>
+            <h3><span class="number">1</span>選右側「實單模式」</h3>
+            <p>先開通 SuperPy API，備妥券商憑證與電子交易權限。從原交易平台進場，雷達會核對當日整股成交。</p>
+            <figure class="shot choose-broker" data-focus-x="1">
+              <img class="plain" src="assets/guide/default-choose-broker.webp" width="1568" height="608" alt="啟動模式右側的「實單模式」。正式環境會送出真實的出場委託">
+              <img class="festive" src="assets/guide/caishen-choose-broker.webp" width="1568" height="608" alt="啟動模式右側的「實單模式」。正式環境會送出真實的出場委託">
+            </figure>
+          </article>
+          <article>
+            <h3><span class="number">2</span>登入並核對帳號、部位與原委託</h3>
+            <p>按右上角<strong>「登入與行情」</strong>，確認券商環境後按「登入並驗證憑證」。向券商核對原委託、當日成交和庫存，確定要自動出場才按<strong>「確認帳號並返回工作台」</strong>。</p>
+            <div class="login-pair">
+              <figure class="shot login-entry">
+                <img class="plain" src="assets/guide/default-login-entry.webp" width="754" height="144" alt="選擇實單模式後，從右上角開啟「登入與行情」">
+                <img class="festive" src="assets/guide/caishen-login-entry.webp" width="754" height="144" alt="選擇實單模式後，從右上角開啟「登入與行情」">
+              </figure>
+              <figure class="shot account">
+                <img class="plain" src="assets/guide/default-account.webp" width="700" height="264" alt="核對證券帳號後，按「確認帳號並返回工作台」。圖中為示意帳號 A">
+                <img class="festive" src="assets/guide/caishen-account.webp" width="700" height="264" alt="核對證券帳號後，按「確認帳號並返回工作台」。圖中為示意帳號 A">
+              </figure>
+            </div>
+            <p>帳務核對通過後，左上角會顯示<strong>「自動出場監控中」</strong>。到「交易參數」核對停利、停損和尾盤出場時間。若標的顯示待核對，先查明原因。</p>
+            <div class="monitor-pair">
+              <figure class="shot monitor">
+                <img class="plain" src="assets/guide/default-monitor.webp" width="222" height="68" alt="左上角顯示「自動出場監控中」">
+                <img class="festive" src="assets/guide/caishen-monitor.webp" width="222" height="68" alt="左上角顯示「自動出場監控中」">
+              </figure>
+              <figure class="shot settings">
+                <img class="plain" src="assets/guide/default-settings.webp" width="900" height="144" alt="右上角核對實單模式、正式環境、帳號，開啟「交易參數」">
+                <img class="festive" src="assets/guide/caishen-settings.webp" width="900" height="144" alt="右上角核對實單模式、正式環境、帳號，開啟「交易參數」">
+              </figure>
+            </div>
+            <p class="order-note">若其他平台的進場單只成交一部分，停損或限時出場時，雷達也可能嘗試撤掉該筆進場餘單。</p>
+          </article>
+        </div>
+        <article class="check-result">
+          <h3><span class="number">3</span>用同一個單號核對委託和成交</h3>
+          <p>停利、停損或時間條件觸發後，到<strong>「帳本與紀錄」→「委託」</strong>查看狀態。本例單號 EX001 顯示 <strong>1,000 / 0</strong>，表示委託賣出 1,000 股，目前成交 0 股。</p>
+          <figure class="shot pending" data-focus-x="1">
+            <img class="plain" src="assets/guide/default-pending.webp" width="2136" height="480" alt="帳本與紀錄中，雷達送出的停利單 EX001 顯示已掛未成交，委託 1,000 股、成交 0 股">
+            <img class="festive" src="assets/guide/caishen-pending.webp" width="2136" height="480" alt="帳本與紀錄中，雷達送出的停利單 EX001 顯示已掛未成交，委託 1,000 股、成交 0 股">
+          </figure>
+          <p>再到<strong>「券商回報」</strong>，將「回報種類」切到<strong>「成交回報」</strong>，比對單號、買賣方向、價格和股數。本例 EX001 隨後以 103.50 元成交 1,000 股。</p>
+          <figure class="shot report" data-focus-x="0.28">
+            <img class="plain" src="assets/guide/default-report.webp" width="2136" height="682" alt="券商回報切到成交回報，範例單號 EX001 的 DEMO-01 賣出成交 1,000 股，每股 103.50 元">
+            <img class="festive" src="assets/guide/caishen-report.webp" width="2136" height="682" alt="券商回報切到成交回報，範例單號 EX001 的 DEMO-01 賣出成交 1,000 股，每股 103.50 元">
+          </figure>
+          <p class="outcome">若只成交一部分，繼續追蹤剩餘股數。若顯示<strong>「待確認」</strong>或連線中斷，先向券商查原單和庫存，避免重複送單。恢復連線後可按<strong>「核對委託與庫存」</strong>。</p>
+          <figure class="shot reconcile">
+            <img class="plain" src="assets/guide/default-reconcile.webp" width="610" height="72" alt="在主畫面右上方確認監控帳號，按「核對委託與庫存」">
+            <img class="festive" src="assets/guide/caishen-reconcile.webp" width="610" height="72" alt="在主畫面右上方確認監控帳號，按「核對委託與庫存」">
+          </figure>
+        </article>
+      </div>
+      <footer class="carry">
+        <p><svg class="icon" aria-hidden="true"><use href="#info"/></svg><span>結束程式會停止監控，原委託不會自動撤銷，持股也不會自動平倉。圖中帳號、委託與成交均為示例。</span></p>
+        <div class="journey">
+          <a class="back" href="#hybrid"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>真實部位・模擬出場</a>
+          <a class="next" href="#demo">從頭看<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
+        </div>
+      </footer>
+    </section>
+  </main>
+  <dialog id="viewer" aria-labelledby="caption">
+    <div class="viewer-tools">
+      <button id="prev-photo" aria-label="上一張" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button>
+      <span id="count"></span>
+      <button id="next-photo" aria-label="下一張" type="button"><svg class="icon" aria-hidden="true" focusable="false"><use href="#arrow"/></svg></button>
+      <button id="toggle-skin" type="button"><span class="plain">切換財神</span><span class="festive">切換預設</span></button>
+      <button id="zoom-photo" aria-label="再放大" type="button" aria-pressed="false"><svg class="icon" aria-hidden="true" focusable="false"><use href="#zoom"/></svg><svg class="icon" aria-hidden="true" focusable="false"><use href="#reduce"/></svg></button>
+      <button id="close-photo" aria-label="關閉大圖" type="button" autofocus><svg class="icon" aria-hidden="true" focusable="false"><use href="#dismiss"/></svg></button>
+    </div>
+    <button type="button" id="overview" aria-label="全圖定位。點選位置或按方向鍵移動，按 Enter 看全圖。" hidden><span></span></button>
+    <div class="stage" tabindex="0" aria-label="放大圖片"></div>
+    <p id="caption" aria-live="polite"></p>
+  </dialog>
+</body>
+</html>
