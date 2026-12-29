@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>日內出場雷達 feat. SuperPy｜快速上手圖解</title>
-  <meta name="description" content="用預設泡泡或財神錦囊看懂日內出場雷達。從 90 秒展示開始，跟著圖解操作本機演練、真實部位・模擬出場與實單模式，學會分辨模擬訊號、委託和成交回報。">
+  <meta name="description" content="從 90 秒展示開始，跟著預設或財神版圖解操作本機演練、真實部位・模擬出場與實單模式。核對委託和成交，了解現股續抱、逐筆略過與重置帳本後如何恢復自動出場。">
   <meta name="author" content="pypysuper-og">
   <meta name="theme-color" content="#0b284d">
   <link rel="canonical" href="https://pypysuper-og.github.io/kgi-tw-exit-radar/guide.html">
@@ -66,7 +66,7 @@
         <a href="#demo"><svg class="icon" aria-hidden="true"><use href="#screen"/></svg><span>放映展示<small>90 秒示範・免登入</small></span></a>
         <a href="#practice" data-also="exit"><svg class="icon" aria-hidden="true"><use href="#cursor"/></svg><span>本機演練<small>模擬部位・本機撮合</small></span></a>
         <a href="#hybrid"><svg class="icon" aria-hidden="true"><use href="#record"/></svg><span>真實部位・模擬出場<small>讀取實際成交・不送單</small></span></a>
-        <a href="#live"><svg class="icon" aria-hidden="true"><use href="#broker"/></svg><span>實單模式<small>正式環境會送單</small></span></a>
+        <a href="#live" data-also="recovery"><svg class="icon" aria-hidden="true"><use href="#broker"/></svg><span>實單模式<small>正式環境會送單</small></span></a>
       </nav>
       <div class="key"><span>模擬畫面</span><span><i aria-hidden="true"></i>黃框標示重點</span><span class="enhanced" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#zoom"/></svg>點圖放大</span></div>
     </div>
@@ -280,7 +280,7 @@
 
     <section id="live" aria-labelledby="live-title" tabindex="-1">
       <h2 id="live-title" class="sr">實單模式</h2>
-      <p class="live-warning"><svg class="icon" aria-hidden="true"><use href="#warning"/></svg><span><strong>正式環境會自動送單。</strong>確認帳號、核對通過後，符合出場條件就會送出真實委託，無須另按啟動鍵。只想觀察訊號，請選<a href="#hybrid">真實部位・模擬出場</a>。</span></p>
+      <p class="live-warning"><svg class="icon" aria-hidden="true"><use href="#warning"/></svg><span><strong>正式環境會自動送單。</strong>一般登入並確認帳號後，核對通過的部位會自動納入監控，符合出場條件就會送出真實委託。<a href="#recovery">續抱或重置帳本後</a>須另行確認恢復。只想觀察訊號，請選<a href="#hybrid">真實部位・模擬出場</a>。</span></p>
       <div class="account-layout">
         <div class="left">
           <article>
@@ -315,6 +315,11 @@
                 <img class="festive" src="assets/guide/caishen-settings.webp" width="900" height="144" alt="右上角核對實單模式、正式環境、帳號，開啟「交易參數」">
               </figure>
             </div>
+            <a class="book-entry" href="#recovery">
+              <svg class="icon" aria-hidden="true"><use href="#record"/></svg>
+              <span>看到停用警告，或昨天的現股想續抱？<small>0.7.9 實單圖解 · 確認續抱、逐筆略過與重置帳本</small></span>
+              <svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>
+            </a>
             <p class="order-note">若其他平台的進場單只成交一部分，停損或限時出場時，雷達也可能嘗試撤掉該筆進場餘單。</p>
           </article>
         </div>
@@ -343,6 +348,97 @@
           <a class="back" href="#hybrid"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>真實部位・模擬出場</a>
           <a class="next" href="#demo">從頭看<svg class="icon" aria-hidden="true"><use href="#arrow"/></svg></a>
         </div>
+      </footer>
+    </section>
+
+    <section id="recovery" aria-labelledby="book-title" tabindex="-1">
+      <div class="book-trail">
+        <a href="#live"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>回實單模式</a>
+        <span>0.7.9 實單圖解</span>
+      </div>
+      <h2 id="book-title">帳本核對異常，還會自動出場嗎？</h2>
+      <article class="book-row book-check">
+        <div>
+          <h3><span class="number">1</span>先看哪些部位暫停監控</h3>
+          <p>看到<strong>「自動出場已停用」</strong>，這個帳號目前不會自動出場。先向券商核對帳號、庫存、今日成交及在途委託，再按<strong>「重新確認帳號與帳務」</strong>。</p>
+          <p>如果只有<strong>個別標的待核對</strong>，先查看該筆的暫停原因。其他已通過核對的部位仍可能自動出場。</p>
+        </div>
+        <figure class="shot book-shot book-warning">
+          <img class="plain" src="assets/guide/default-book-warning.png" width="452" height="172" alt="跨日未結部位造成自動出場停用。先核對原委託和庫存，再按「重新確認帳號與帳務」。">
+          <img class="festive" src="assets/guide/caishen-book-warning.png" width="452" height="172" alt="跨日未結部位造成自動出場停用。先核對原委託和庫存，再按「重新確認帳號與帳務」。">
+        </figure>
+      </article>
+
+      <div class="book-options" tabindex="-1">
+        <h3><span class="number">2</span>核對後，選擇符合你的情況</h3>
+        <div class="book-choices" role="group" aria-label="帳本處理情境">
+          <a href="#carry-over">昨天的現股想續抱</a>
+          <a href="#manual-position">這一筆想自己處理</a>
+          <a href="#reset-book">整個帳號仍核對失敗</a>
+        </div>
+        <article class="book-row book-case" id="carry-over">
+          <div>
+            <h4>昨天留一張，今天又買了一張</h4>
+            <p>假設同一檔股票共持有 2,000 股，期間沒有賣出。按<strong>「確認續抱」</strong>，核對預覽中的兩欄。</p>
+            <dl class="book-counts">
+              <div><dt>保留庫存</dt><dd><b>1,000 股</b>昨天留下，繼續持有</dd></div>
+              <div><dt>今日現股</dt><dd><b>1,000 股</b>今天買進，恢復後監控</dd></div>
+            </dl>
+            <p>若今天已賣出部分持股，先核對剩餘股數。確認無誤後勾選核對欄，按<strong>「確認續抱並重建」</strong>。</p>
+            <p class="book-note">只適用於前一交易日留下的現股多單。信用與放空部位要另行核對。</p>
+          </div>
+          <figure class="shot book-shot book-carry" data-focus-x=".67">
+            <img class="plain" src="assets/guide/default-book-carry.png" width="790" height="416" alt="現股庫存 2,000 股，保留昨天的 1,000 股。恢復後只監控今天買進的 1,000 股。">
+            <img class="festive" src="assets/guide/caishen-book-carry.png" width="790" height="418" alt="現股庫存 2,000 股，保留昨天的 1,000 股。恢復後只監控今天買進的 1,000 股。">
+          </figure>
+        </article>
+        <article class="book-row book-case" id="manual-position">
+          <div>
+            <h4>只把選定的這一筆交回自己處理</h4>
+            <p>按<strong>「逐筆處理部位」</strong>選擇股票，也可以點開<span class="plain">部位泡泡</span><span class="festive">部位錦囊</span>，選「移交手動並收起圖示」。核對帳號、方向和股數後，按<strong>「確認並略過這一筆」</strong>。</p>
+            <p><strong>略過不會賣掉持股，也不會撤單。</strong>這筆部位本輪的自動停利、停損和尾盤出場會停止。持股、損益和待核對原因仍可在「列表」查看。</p>
+            <p class="book-note">同一輪再加碼，圖示會重新出現，合併部位仍由你手動處理。若還有跨日部位，請按「檢視今日納管範圍」繼續<a class="get" href="#carry-over">核對續抱股數</a>。</p>
+          </div>
+          <figure class="shot book-shot book-manual" data-focus-x=".88">
+            <img class="plain" src="assets/guide/default-book-manual.png" width="680" height="398" alt="核對現股做多 1,000 股，再按「確認並略過這一筆」。今日新增成交會另外核對。">
+            <img class="festive" src="assets/guide/caishen-book-manual.png" width="680" height="398" alt="核對現股做多 1,000 股，再按「確認並略過這一筆」。今日新增成交會另外核對。">
+          </figure>
+        </article>
+        <article class="book-row book-case" id="reset-book">
+          <div>
+            <h4>重新核對仍失敗，最後才重置帳本</h4>
+            <p>重置會影響<strong>整個證券帳號</strong>。若還有在途委託、送單或撤單結果未明，或成交明細不足，程式會阻止重建。請先向券商確認原單。</p>
+            <p>按<strong>「手動重置帳本」</strong>，逐檔核對保留庫存、已略過及今日要監控的股數。確認無誤後勾選核對欄，再按<strong>「確認重置帳本」</strong>。</p>
+            <p class="book-note">原帳本會封存，交易參數與自選股會保留。重建不會送單、撤單或清空券商庫存。只想接手一筆，請用<a class="get" href="#manual-position">逐筆處理部位</a>。</p>
+          </div>
+          <figure class="shot book-shot book-reset" data-focus-x=".58">
+            <img class="plain" src="assets/guide/default-book-reset.png" width="790" height="416" alt="手動重置會重建整個帳號的監控範圍。先核對帳號、保留庫存和今天要監控的股數。">
+            <img class="festive" src="assets/guide/caishen-book-reset.png" width="790" height="418" alt="手動重置會重建整個帳號的監控範圍。先核對帳號、保留庫存和今天要監控的股數。">
+          </figure>
+        </article>
+      </div>
+
+      <article class="book-row book-resume" id="resume-exit" tabindex="-1">
+        <div>
+          <h3><span class="number">3</span>續抱或重置後，另行確認恢復</h3>
+          <p>看到<strong>「新帳本已建立」</strong>時，自動出場仍然暫停，重開程式也一樣。按<strong>「檢視並恢復自動出場」</strong>，核對「今日現股」和「今日資券」的股數。</p>
+          <figure class="shot book-shot book-paused">
+            <img class="plain" src="assets/guide/default-book-paused.png" width="452" height="105" alt="新帳本已建立，目前尚未恢復。按「檢視並恢復自動出場」先看股數。">
+            <img class="festive" src="assets/guide/caishen-book-paused.png" width="452" height="105" alt="新帳本已建立，目前尚未恢復。按「檢視並恢復自動出場」先看股數。">
+          </figure>
+          <p>確定要重新監控，再勾選並按<strong>「恢復自動出場」</strong>。完成後回「部位監控」檢查狀態與每筆股數。</p>
+        </div>
+        <div>
+          <figure class="shot book-shot book-confirm" data-focus-x=".78">
+            <img class="plain" src="assets/guide/default-book-resume.png" width="790" height="392" alt="恢復前先確認監控股數與實單風險。勾選後按「恢復自動出場」才會啟用。">
+            <img class="festive" src="assets/guide/caishen-book-resume.png" width="790" height="394" alt="恢復前先確認監控股數與實單風險。勾選後按「恢復自動出場」才會啟用。">
+          </figure>
+          <p class="live-warning"><svg class="icon" aria-hidden="true"><use href="#warning"/></svg><span>如果已到出清時間或符合出場條件，<strong>恢復後可能立即送出實單。</strong></span></p>
+        </div>
+      </article>
+      <footer class="carry">
+        <p><svg class="icon" aria-hidden="true"><use href="#info"/></svg><span>圖中帳號、持股與成交均為示例。實際結果請向券商核對。</span></p>
+        <div class="journey"><a class="back" href="#live"><svg class="icon" aria-hidden="true"><use href="#arrow"/></svg>回實單模式核對委託與成交</a></div>
       </footer>
     </section>
   </main>

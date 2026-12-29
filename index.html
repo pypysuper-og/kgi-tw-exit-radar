@@ -82,10 +82,10 @@
       },
       "applicationCategory": "FinanceApplication",
       "operatingSystem": "Windows 11 x64",
-      "softwareVersion": "0.7.8",
+      "softwareVersion": "0.7.9",
       "inLanguage": "zh-Hant-TW",
-      "downloadUrl": "https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.8/Exit-Radar-0.7.8.zip",
-      "releaseNotes": "https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/tag/v0.7.8",
+      "downloadUrl": "https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.9/Exit-Radar-0.7.9.zip",
+      "releaseNotes": "https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/tag/v0.7.9",
       "image": "https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/share.jpg",
       "screenshot": "https://pypysuper-og.github.io/kgi-tw-exit-radar/assets/positions.webp",
       "license": "https://github.com/pypysuper-og/kgi-tw-exit-radar/blob/main/LICENSE",
@@ -219,6 +219,60 @@
             "@type": "Answer",
             "text": "連接即時行情時，工作台在背景比對多個公開時間來源，只修正程式內的時間，不調整 Windows 時鐘。若暫時無法校時，會沿用有效的上次結果，沒有有效結果時使用電腦時間。離線演練與紀錄回看沿用各自的資料時間。"
           }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#book-warning",
+          "name": "帳本核對失敗，還會自動出場嗎？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "看到「自動出場已停用」，這個帳號就不會自動出場。如果只有個別標的待核對，其他已通過核對的部位仍可能自動出場。先向券商核對帳號、庫存、今日成交和在途委託，再按「重新確認帳號與帳務」。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#overnight",
+          "name": "昨天留一張，今天又買一張，會監控幾張？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "以同一檔現股、兩天之間都沒有賣出為例。確認續抱時，昨天留下的 1,000 股會列在「保留庫存」，今天買的 1,000 股列在「今日現股」。另行恢復自動出場後，只監控今天買的這一張。若有賣出，請依實際成交與剩餘股數核對。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#carry-availability",
+          "name": "為什麼我看不到「確認續抱」？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "先確認已在實單模式連線、選對證券帳號並載入帳本。符合跨日條件才會顯示相關入口，續抱只適用於前一交易日留下的現股多單。信用和放空部位要另行核對。本機演練與「真實部位・模擬出場」沒有這項操作。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#dismissed",
+          "name": "收起泡泡或錦囊以後，股票已經賣掉了嗎？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "「確認並略過這一筆」只會把這筆部位交給你手動處理，不會賣出或撤單。本輪的自動停利、停損和尾盤出場都會停止。請到「列表」查看持股，再到「券商回報」核對成交與在途委託。同一輪再加碼，圖示會重新出現，合併部位仍由你處理。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#book-reset",
+          "name": "什麼情況才需要「手動重置帳本」？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "只想接手一筆，請用「逐筆處理部位」。核對券商資料、重新確認帳務後仍無法復原，才考慮重置整個帳號的本機帳本。重置會封存舊帳本，不會清空券商庫存、送單或撤單。若仍有在途委託、送撤單結果未明或成交明細不足，程式會阻止重建。"
+          }
+        },
+        {
+          "@type": "Question",
+          "url": "https://pypysuper-og.github.io/kgi-tw-exit-radar/#book-resume",
+          "name": "確認續抱或重置後，會立刻恢復自動出場嗎？",
+          "acceptedAnswer": {
+            "@type": "Answer",
+            "text": "不會。「新帳本已建立」表示重建完成，自動出場仍暫停，重開程式也一樣。按「檢視並恢復自動出場」核對股數，確定要恢復才勾選並按「恢復自動出場」。如果已到出清時間或符合出場條件，恢復後可能立即送出實單。"
+          }
         }
       ]
     }
@@ -265,7 +319,7 @@
         <div class="hero-copy">
           <h1>進場你決定，<br><span>出場照規則。</span></h1>
           <p><strong>日內出場雷達</strong>是台股半自動交易範例。<br>串接 SuperPy，同時追蹤多筆持倉，<br>依停利、停損或尾盤時間自動出場。</p>
-          <div class="buttons"><a class="btn gold" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.8/Exit-Radar-0.7.8.zip" data-download><svg class="icon " aria-hidden="true"><use href="#ico-download"/></svg>下載範例程式</a><a class="btn outline" href="#try"><svg class="icon " aria-hidden="true"><use href="#ico-play"/></svg>線上試玩</a></div>
+          <div class="buttons"><a class="btn gold" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.9/Exit-Radar-0.7.9.zip" data-download><svg class="icon " aria-hidden="true"><use href="#ico-download"/></svg>下載範例程式</a><a class="btn outline" href="#try"><svg class="icon " aria-hidden="true"><use href="#ico-play"/></svg>線上試玩</a></div>
           <p class="meta"><svg class="icon " aria-hidden="true"><use href="#ico-windows"/></svg>Windows 11 x64 <i></i> MIT 開源 <i></i> 社群範例程式</p>
         </div>
       </div>
@@ -305,7 +359,7 @@
           </div>
         </div>
         <ol class="steps" aria-label="出場流程"><li aria-current="step">監控部位</li><li>條件觸發</li><li>送出委託</li><li>成交回報</li></ol>
-        <p class="caption">這裡只示範出場流程。實單模式在正式環境確認帳號、核對通過後，符合出場條件就會自動送單。觸發不代表成交。</p>
+        <p class="caption">這裡只示範出場流程。正式環境的實單模式會對已啟用自動監控的部位，在符合出場條件時送出真實委託。觸發不代表成交。</p>
       </div>
     </section>
 
@@ -358,7 +412,7 @@
           <tbody>
             <tr><th scope="row">本機演練<a class="mode-guide" href="guide.html#practice" aria-label="看本機演練操作圖解">看操作圖解 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a></th><td data-label="行情與部位">用合成行情或回放練習，模擬下單或指定價建倉。也能另行登入接即時行情。</td><td data-label="條件觸發後">只在電腦內模擬，不送券商。</td></tr>
             <tr><th scope="row">真實部位・模擬出場<a class="mode-guide" href="guide.html#hybrid" aria-label="看真實部位・模擬出場操作圖解">看操作圖解 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a></th><td data-label="行情與部位">透過 SuperPy 登入，核對所選帳號的當日整股成交和庫存。</td><td data-label="條件觸發後">只在本機記錄出場訊號，保留券商庫存。不送單、不撤單。</td></tr>
-            <tr><th scope="row">實單模式<a class="mode-guide" href="guide.html#live" aria-label="看實單模式操作圖解">看操作圖解 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a></th><td data-label="行情與部位">備妥電子交易權限與憑證。登入並確認證券帳號後，程式核對成交、委託和庫存，通過後自動監控。</td><td data-label="條件觸發後"><strong>正式環境會送出真實委託。</strong>成交與剩餘部位以券商回報為準。</td></tr>
+            <tr><th scope="row">實單模式<a class="mode-guide" href="guide.html#live" aria-label="看實單模式操作圖解">看操作圖解 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a></th><td data-label="行情與部位">備妥電子交易權限與憑證。一般登入並確認帳號後，核對通過的部位會自動監控。<a class="mode-guide" href="#book-resume">重建帳本後怎麼恢復？<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a></td><td data-label="條件觸發後"><strong>正式環境會送出真實委託。</strong>成交與剩餘部位以券商回報為準。</td></tr>
           </tbody>
         </table>
         <p class="caption">模擬結果僅供了解操作流程。實際委託可能部分成交或未成交，請持續確認連線、在途委託與剩餘部位。</p>
@@ -367,7 +421,11 @@
 
     <section id="faq" class="faq light" aria-labelledby="faq-title">
       <div class="wrap faq-layout">
-        <div><h2 id="faq-title">常見問題</h2><a class="text-link" href="https://github.com/pypysuper-og/kgi-tw-exit-radar#readme">閱讀完整使用說明 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a></div>
+        <div>
+          <h2 id="faq-title">常見問題</h2>
+          <a class="text-link" href="#book-faq">實單帳本與續抱 <svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+          <a class="text-link" href="https://github.com/pypysuper-og/kgi-tw-exit-radar#readme">閱讀完整使用說明 <svg class="icon" aria-hidden="true"><use href="#ico-external"/></svg></a>
+        </div>
         <div class="answers">
       <details id="what-is-exit-radar">
         <summary>日內出場雷達是什麼？適合誰使用？<svg class="icon " aria-hidden="true"><use href="#ico-plus"/></svg></summary>
@@ -407,6 +465,67 @@
       </details>
         </div>
       </div>
+      <div class="wrap faq-layout book-faq" id="book-faq">
+        <div class="book-intro">
+          <h3>實單帳本與續抱 <span>0.7.9</span></h3>
+          <p>先看哪些部位還在監控，再依情況選擇續抱、逐筆略過或重置帳本。</p>
+          <div class="book-links">
+            <a href="guide.html#recovery">預設圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+            <a href="guide.html?theme=caishen#recovery">財神圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+          </div>
+          <small>更新前請先正常結束舊版，保留原帳本。</small>
+        </div>
+        <div class="answers">
+          <details id="book-warning">
+            <summary>帳本核對失敗，還會自動出場嗎？<svg class="icon" aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+            <p>看到「自動出場已停用」，這個帳號就不會自動出場。如果只有個別標的待核對，其他已通過核對的部位仍可能自動出場。先向券商核對帳號、庫存、今日成交和在途委託，再按「重新確認帳號與帳務」。 <a class="permalink" href="#book-warning" aria-label="直接連到這則回答，帳本核對失敗，還會自動出場嗎？"><svg class="icon" aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+            <div class="book-links">
+              <a href="guide.html#recovery">預設圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+              <a href="guide.html?theme=caishen#recovery">財神圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+            </div>
+          </details>
+          <details id="overnight">
+            <summary>昨天留一張，今天又買一張，會監控幾張？<svg class="icon" aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+            <p>以同一檔現股、兩天之間都沒有賣出為例。確認續抱時，昨天留下的 1,000 股會列在「保留庫存」，今天買的 1,000 股列在「今日現股」。另行恢復自動出場後，只監控今天買的這一張。若有賣出，請依實際成交與剩餘股數核對。 <a class="permalink" href="#overnight" aria-label="直接連到這則回答，昨天留一張，今天又買一張，會監控幾張？"><svg class="icon" aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+            <div class="book-links">
+              <a href="guide.html#carry-over">預設圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+              <a href="guide.html?theme=caishen#carry-over">財神圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+            </div>
+          </details>
+          <details id="carry-availability">
+            <summary>為什麼我看不到「確認續抱」？<svg class="icon" aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+            <p>先確認已在實單模式連線、選對證券帳號並載入帳本。符合跨日條件才會顯示相關入口，續抱只適用於前一交易日留下的現股多單。信用和放空部位要另行核對。本機演練與「真實部位・模擬出場」沒有這項操作。 <a class="permalink" href="#carry-availability" aria-label="直接連到這則回答，為什麼我看不到「確認續抱」？"><svg class="icon" aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+            <div class="book-links">
+              <a href="guide.html#carry-over">預設圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+              <a href="guide.html?theme=caishen#carry-over">財神圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+            </div>
+          </details>
+          <details id="dismissed">
+            <summary>收起泡泡或錦囊以後，股票已經賣掉了嗎？<svg class="icon" aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+            <p>「確認並略過這一筆」只會把這筆部位交給你手動處理，不會賣出或撤單。本輪的自動停利、停損和尾盤出場都會停止。請到「列表」查看持股，再到「券商回報」核對成交與在途委託。同一輪再加碼，圖示會重新出現，合併部位仍由你處理。 <a class="permalink" href="#dismissed" aria-label="直接連到這則回答，收起泡泡或錦囊以後，股票已經賣掉了嗎？"><svg class="icon" aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+            <div class="book-links">
+              <a href="guide.html#manual-position">預設圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+              <a href="guide.html?theme=caishen#manual-position">財神圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+            </div>
+          </details>
+          <details id="book-reset">
+            <summary>什麼情況才需要「手動重置帳本」？<svg class="icon" aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+            <p>只想接手一筆，請用「逐筆處理部位」。核對券商資料、重新確認帳務後仍無法復原，才考慮重置整個帳號的本機帳本。重置會封存舊帳本，不會清空券商庫存、送單或撤單。若仍有在途委託、送撤單結果未明或成交明細不足，程式會阻止重建。 <a class="permalink" href="#book-reset" aria-label="直接連到這則回答，什麼情況才需要「手動重置帳本」？"><svg class="icon" aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+            <div class="book-links">
+              <a href="guide.html#reset-book">預設圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+              <a href="guide.html?theme=caishen#reset-book">財神圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+            </div>
+          </details>
+          <details id="book-resume">
+            <summary>確認續抱或重置後，會立刻恢復自動出場嗎？<svg class="icon" aria-hidden="true"><use href="#ico-plus"/></svg></summary>
+            <p>不會。「新帳本已建立」表示重建完成，自動出場仍暫停，重開程式也一樣。按「檢視並恢復自動出場」核對股數，確定要恢復才勾選並按「恢復自動出場」。如果已到出清時間或符合出場條件，恢復後可能立即送出實單。 <a class="permalink" href="#book-resume" aria-label="直接連到這則回答，確認續抱或重置後，會立刻恢復自動出場嗎？"><svg class="icon" aria-hidden="true"><use href="#ico-link"/></svg>這則回答</a></p>
+            <div class="book-links">
+              <a href="guide.html#resume-exit">預設圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+              <a href="guide.html?theme=caishen#resume-exit">財神圖解<svg class="icon" aria-hidden="true"><use href="#ico-arrow"/></svg></a>
+            </div>
+          </details>
+        </div>
+      </div>
     </section>
 
     <section id="start" class="start" aria-labelledby="start-title">
@@ -414,8 +533,8 @@
         <div>
           <h2 id="start-title">先看一輪，<span>再親手試一筆。</span></h2>
           <p>下載「日內出場雷達」，跟著<a class="guide-link" href="guide.html">快速上手圖解</a>練習。</p>
-          <div class="buttons"><a class="btn gold" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.8/Exit-Radar-0.7.8.zip" data-download><svg class="icon " aria-hidden="true"><use href="#ico-download"/></svg>下載範例程式</a><a class="release" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/tag/v0.7.8">版本說明 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a></div>
-          <p class="meta"><svg class="icon " aria-hidden="true"><use href="#ico-windows"/></svg>Windows 11 x64 <i></i> v0.7.8 <i></i> ZIP</p>
+          <div class="buttons"><a class="btn gold" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/download/v0.7.9/Exit-Radar-0.7.9.zip" data-download><svg class="icon " aria-hidden="true"><use href="#ico-download"/></svg>下載範例程式</a><a class="release" href="https://github.com/pypysuper-og/kgi-tw-exit-radar/releases/tag/v0.7.9">版本說明 <svg class="icon " aria-hidden="true"><use href="#ico-external"/></svg></a></div>
+          <p class="meta"><svg class="icon " aria-hidden="true"><use href="#ico-windows"/></svg>Windows 11 x64 <i></i> v0.7.9 <i></i> ZIP</p>
         </div>
         <ol>
           <li><strong>完整解壓縮 ZIP</strong><span>將整個資料夾解壓到可寫入的本機位置。</span></li>

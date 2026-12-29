@@ -7,6 +7,11 @@
   const pages = all('main > section');
   const tabs = all('nav a, .practice-steps a').map(tab => [tab, tab.hash.slice(1)]);
   const links = all('main a[href^="#"]').map(link => [link, link.hash.slice(1)]);
+  const recovery = one('#recovery');
+  const cases = all('.book-case');
+  const choices = links.filter(([link]) => link.closest('.book-choices'));
+  const options = one('.book-options');
+  const resume = one('#resume-exit');
   const frames = all('[data-frame]');
   const modal = one('#viewer');
   const stage = one('.stage');
@@ -16,7 +21,7 @@
   const windowBox = overview.querySelector('span');
   const zoom = one('#zoom-photo');
   const file = location.protocol === 'file:';
-  let current, album = [], index = 0;
+  let current, route, album = [], index = 0;
 
   // A file can change its fragment even in browsers that restrict file URL queries.
   function address(id) {
@@ -36,17 +41,30 @@
     if (modal.open) showImage(index, true);
   }
   function changeTheme() {
-    history.replaceState(null, '', address(current.id));
+    history.replaceState(null, '', address(route));
     updateTheme();
   }
   function select(id) {
-    current = pages.find(page => page.id === id) || pages[0];
+    // FAQ links can target one decision inside the live-mode guide.
+    const selected = cases.find(panel => panel.id === id);
+    current = (selected || id === resume.id) ? recovery : pages.find(page => page.id === id) || pages[0];
+    route = current === recovery ? id : current.id;
+    // A reload must not replace the chosen scenario with the scroll offset of the theme switch.
+    history.scrollRestoration = route !== current.id ? 'manual' : 'auto';
     pages.forEach(page => { page.hidden = page !== current; });
+    const visible = selected || cases[0];
+    cases.forEach(panel => { panel.hidden = panel !== visible; });
+    resume.hidden = visible.id === 'manual-position';
+    choices.forEach(([link, target]) => {
+      if (visible.id === target) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    });
     tabs.forEach(([tab, target]) => {
       if (target === current.id || tab.dataset.also === current.id) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     });
     document.title = current.querySelector('h2').textContent + '｜日內出場雷達 feat. SuperPy 快速上手圖解';
+    return selected ? options : id === resume.id ? resume : current;
   }
   function restore() {
     const hash = location.hash.slice(1);
@@ -54,17 +72,19 @@
       (!hash.endsWith('-default') && new URLSearchParams(location.search).get('theme') === 'caishen');
     (caishen ? gold : one('#default')).checked = true;
     if (modal.open) modal.close();
-    select(hash.replace(/-(caishen|default)$/, ''));
+    const target = select(hash.replace(/-(caishen|default)$/, ''));
     updateTheme();
+    if (target !== current) target.scrollIntoView({block: 'start'});
   }
   themes.forEach(input => input.addEventListener('change', changeTheme));
   links.forEach(([link, id]) => link.addEventListener('click', event => {
     if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (current.id !== id) history.pushState(null, '', address(id));
-    select(id);
-    if (!link.closest('nav, .practice-steps')) current.focus({preventScroll: true});
-    window.scrollTo(0, 0);
+    if (route !== id) history.pushState(null, '', address(id));
+    const target = select(id);
+    if (!link.closest('nav, .practice-steps, .book-choices')) target.focus({preventScroll: true});
+    if (target === current) window.scrollTo(0, 0);
+    else target.scrollIntoView({block: 'start'});
   }));
   window.addEventListener('popstate', restore);
   window.addEventListener('hashchange', restore);
@@ -153,14 +173,18 @@
     if (preserve) {
       setZoom(true, width);
       stage.scrollTo(...offset);
-    } else if (!keepView && stage.clientWidth < 690 && image.naturalWidth / 2 > stage.clientWidth * 1.25) {
+    } else if (!keepView && stage.clientWidth < 690 && photoWidth(image) > stage.clientWidth * 1.25) {
       // Large desktop captures open at their original CSS size on a phone.
-      setZoom(true, image.naturalWidth / 2);
+      setZoom(true, photoWidth(image));
       const focus = Number(album[i].dataset.focusX || 0);
       stage.scrollLeft = focus * stage.scrollWidth - stage.clientWidth / 2;
     } else {
       setZoom(false);
     }
+  }
+  // The book dialogs were captured at 1x. Earlier guide images use 2x.
+  function photoWidth(image) {
+    return (image.naturalWidth || Number(image.getAttribute('width'))) / (image.closest('.book-shot') ? 1 : 2);
   }
   all('.shot').forEach(figure => {
     const button = document.createElement('button');
@@ -170,6 +194,8 @@
     figure.append(button);
     button.addEventListener('click', () => {
       album = [...current.querySelectorAll('.shot')];
+      // Only the recovery choices are mutually exclusive. The demo keeps both frames.
+      if (current === recovery) album = album.filter(shot => !shot.closest('[hidden]'));
       modal.showModal();
       showImage(album.indexOf(figure));
     });

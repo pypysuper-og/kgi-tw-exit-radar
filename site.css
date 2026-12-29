@@ -223,6 +223,41 @@ main > section.faq { padding-top: 14px; }
 .answers details[open] summary .icon { transform: rotate(45deg); }
 .answers p { padding: 0 3.8em 26px 0; color: var(--muted); line-height: 1.95; }
 .permalink { font-size: .84rem; color: var(--red); }
+.faq-layout .text-link { width: fit-content; }
+.faq-layout .text-link + .text-link { display: flex; margin-top: 12px; }
+.book-faq { margin-top: 54px; scroll-margin-top: 36px; }
+.book-faq h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: clamp(1.32rem, 2.1vw, 1.84rem); line-height: 1.4; }
+.book-faq h3 span { padding: 3px 10px; border-radius: 5px; background: #f7e6cc; color: #822716; font-size: .9rem; letter-spacing: .03em; }
+.book-intro p { color: var(--muted); margin: 13px 0 18px; line-height: 1.75; text-wrap: pretty; }
+.book-intro .book-links { margin-bottom: 12px; }
+.book-intro small { font-size: .9rem; color: var(--muted); }
+.book-faq .answers summary { text-wrap: pretty; }
+.book-faq details p { padding-bottom: 14px; }
+.book-links { display: flex; flex-wrap: wrap; gap: 10px; }
+.answers .book-links { margin-bottom: 23px; }
+.book-links a {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  min-height: 44px;
+  padding: 8px 15px;
+  color: #124e84;
+  font-weight: 650;
+  font-size: .96rem;
+}
+.book-links a + a { color: var(--red); }
+.book-links a:hover { background: #e8f3fe; }
+.book-links a + a:hover { background: #fbe7da; }
+.book-links .icon { width: 1.1em; height: 1.1em; }
+@media (min-width: 851px) and (min-height: 600px) {
+  .book-intro { position: sticky; top: calc(var(--bar) + 36px); align-self: start; }
+}
+@media (min-width: 851px) and (max-width: 1110px) {
+  .book-faq .book-links a { padding-inline: 10px; gap: 4px; }
+  .book-intro .book-links a { justify-content: space-between; width: 100%; }
+}
 .start { background: radial-gradient(ellipse at 25% 80%,#731006 0%,#450209 53%,#270007 98%); }
 .getting-started { display: grid; grid-template-columns: 1.25fr 1fr; gap: 8%; align-items: center; }
 .start h2 span { display: block; }
