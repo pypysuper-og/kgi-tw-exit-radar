@@ -23,6 +23,7 @@ from .external_positions import credit_entry_condition
 from .position_accounting import CREDIT_CONDITIONS, is_credit, position_key
 from .live_workspace import LiveWorkspace, BrokerWorkspace, SimulatedExitWorkspace
 from .workspace import Workspace
+from .book_recovery import BookRecovery
 from .recording import display_reports
 from .market import retry_delay, SymbolPipelines
 from .working_orders import OPEN_CONTROLS, cancellation_plan, opposite_in_flight, working_rows
@@ -30,7 +31,7 @@ from .working_orders import OPEN_CONTROLS, cancellation_plan, opposite_in_flight
 
 ROUTES = {'/api/login', '/api/select-account', '/api/logout', '/api/mode', '/api/watch', '/api/settings',
           '/api/unwatch', '/api/query-reports', '/api/select-mode', '/api/quote-login',
-          '/api/working-orders', '/api/order-control'}
+          '/api/working-orders', '/api/order-control', '/api/book-recovery'}
 
 MONITOR_RECOVERY_ATTEMPTS = 3
 MONITOR_RECOVERY_SECONDS = 30
@@ -71,6 +72,7 @@ class BrokerRuntime:
         self.raw_drops = 0
         self.root = service.runtime
         self.pointer = self.root / 'active-book.json'
+        self.book_recovery = BookRecovery(self)
         self.report_view = None
         self.working_view = None
         self.report_dirty = False
@@ -111,7 +113,11 @@ class BrokerRuntime:
         # availability is projected from the latest published ledger snapshot.
         state = self.service.state or {}
         status, active, message = 'offline', False, '本機模擬；不會送出券商委託'
-        if self.monitor_disabled:
+        paused = (getattr(work, 'book_recovery', {}).get('pending') and self._matches_account(work)
+                  and session.status == 'connected')
+        if paused:
+            status, message = 'disabled', '新帳本已建立，確認恢復前不會自動出場。'
+        elif self.monitor_disabled:
             status, message = 'disabled', '自動出場已停用，目前不會自動出場。請重新確認帳號與帳務。'
         elif self.service.startup_mode in ACCOUNT_MODES or (work and work.live):
             if session.status in ('logged_out', 'login_failed', 'logout_failed'):
@@ -135,6 +141,7 @@ class BrokerRuntime:
             status, active = 'read_only', False
             message = '帳本與部位已核對，唯讀監控中；本次禁止送單、改單及撤單'
         return dict(status=status, active=active, ready=ready, verified_status=verified_status,
+                    pending_review=deepcopy(work.book_recovery) if paused else None,
                     message=message, reason=self.monitor_error,
                     failure=deepcopy(self.monitor_failure),
                     attempt=self.monitor_failures, max_attempts=MONITOR_RECOVERY_ATTEMPTS,
@@ -198,6 +205,11 @@ class BrokerRuntime:
                            stage=label, step=failed_step, error_code=code,
                            error_type=type(root).__name__, detail=detail, source=source)
 
+    def _pause_rebuilt(self):
+        self._reset_monitoring()
+        self.monitor_disabled = self.needs_reconcile = True
+        self.work.recovery.update(phase='disabled', message='已重建帳本，等候確認恢復自動出場')
+
     async def _attach_monitoring(self):
         """Resume the intended account, including after a failed initial attachment."""
         if self.monitor_disabled:
@@ -208,6 +220,9 @@ class BrokerRuntime:
             if (not self._matches_account() or not self.work.online
                     or self.work.connection_generation != self.session.generation):
                 await self._switch_live(self.service.startup_mode)
+            if getattr(self.work, 'book_recovery', {}).get('pending'):
+                self._pause_rebuilt()
+                return False
             self.reports_at = time.monotonic()
             await self._reports()
             ready = (self._matches_account() and self.work.online and not self.work.state['frozen']
@@ -359,6 +374,9 @@ class BrokerRuntime:
         except Exception:
             work.close()
             raise
+        self._adopt(work)
+
+    def _adopt(self, work):
         self.service.workspace = work
         self._bind(work)
         self.books.clear()
@@ -530,6 +548,11 @@ class BrokerRuntime:
 
     async def handle(self, path, payload):
         session = self.session
+        if path == '/api/book-recovery':
+            return await self.book_recovery.handle(payload)
+        if (path in ('/api/settings', '/api/order-control') and self._matches_account()
+                and getattr(self.work, 'book_recovery', {}).get('pending')):
+            raise ValueError('請先確認重建後的帳本與監控範圍')
         if (path in ('/api/watch', '/api/unwatch', '/api/order-control')
                 and not self._owns_live_feed(self.work, session.generation)):
             raise ValueError('請先開啟目前連線所屬帳本，再操作行情或委託')
@@ -575,7 +598,8 @@ class BrokerRuntime:
         if path == '/api/login':
             if self.service.startup_mode == 'hybrid' and payload.get('environment', 'production') != 'production':
                 raise ValueError('真實部位・模擬出場請登入正式證券帳號')
-            if isinstance(self.work, BrokerWorkspace) and self.has_custody() and session.intent:
+            if (isinstance(self.work, BrokerWorkspace) and self.has_custody() and session.intent
+                    and session.status != 'login_failed'):
                 raise ValueError('已有實單帳本正在恢復，請保留目前連線')
             result = await session.call('login', payload, limit=90)
             if not session.accounts and self.service.startup_mode == 'paper':
@@ -737,6 +761,9 @@ class BrokerRuntime:
 
     async def _reports(self):
         work, session = self.work, self.session
+        if getattr(work, 'book_recovery', {}).get('pending'):
+            self._pause_rebuilt()
+            return
         generation = session.generation
         if isinstance(work, SimulatedExitWorkspace) and work.state['day'] != work.clock.date().isoformat():
             self._update_reference()
@@ -914,6 +941,8 @@ class BrokerRuntime:
             return
         needed = {}
         for unit in work.state['units'].values():
+            if unit.get('dismissal'):
+                continue
             intent = unit['intent']
             protective = (intent in ('STOP', 'EXTREME') or unit.get('external_closed', 0)
                           or intent == 'MANUAL' and not unit.get('control_hold_id'))

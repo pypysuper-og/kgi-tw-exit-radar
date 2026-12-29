@@ -74,6 +74,7 @@ LABELS = {
     '/api/paper-etf': '新增離線模擬 ETF',
     '/api/paper-position': '以指定成交價建立本機模擬部位',
     '/api/reconcile': '核對原委託、成交與策略庫存',
+    '/api/book-recovery': '核對續抱與重建帳本資料',
     '/api/reconnect': '恢復連線並核對原委託',
     '/api/disconnect': '停止使用目前連線',
     '/api/cancel': '提交撤單並確認剩餘量',

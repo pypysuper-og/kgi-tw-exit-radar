@@ -37,6 +37,31 @@ def project_protection(state, event):
 
 
 def reduce(state, event):
+    if event['type'] == 'DISMISS_POSITION':
+        updated = deepcopy(state)
+        review = event['review']
+        unit = updated['units'][review['ticket']]
+        if (not event.get('broker_scope') or event.get('simulate_exits') or unit['exit']
+                or updated['day'] != review['day'] or unit['opened'] != review['opened']
+                or unit['opened'] - unit['closed'] != review['shares'] or review['shares'] <= 0):
+            raise ValueError('無法確認原部位，保留原有監控狀態')
+        unit.update(intent='MANUAL', state='MANUAL_REVIEW', control_hold_id=event['id'],
+                    last_intervention=dict(control_id=event['id'], at=event['at'], stopped=True),
+                    dismissal=dict(review, at=event['at']))
+        unit.pop('manual_scope_change', None)
+        updated['now'] = event['at']
+        return updated, []
+    if event['type'] in ('BOOK_REBUILT', 'BOOK_RESUMED'):
+        prepared = deepcopy(state)
+        if event['type'] == 'BOOK_REBUILT':
+            prepared['book_recovery'] = dict(event['review'], pending=True, rebuilt_at=event['at'])
+            # Replaying today's fills must never free a previously reserved daily budget.
+            prepared['used'] = str(max(D(state['used']), D(event['used_floor'])))
+        else:
+            prepared['book_recovery'].update(pending=False, resumed_at=event['at'])
+        prepared.update(now=event['at'], frozen=True, phase='RECONCILE')
+        invalidate_exit_quotes(prepared)
+        return prepared, []
     if event['type'] == 'POSITION_POLICY':
         return upgrade(state, event)
     if event['type'] == 'MANUAL_CLOSE':

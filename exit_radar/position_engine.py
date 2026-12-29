@@ -1311,6 +1311,11 @@ class _EventTransition:
             seen_fills=list(dict.fromkeys(self.book['seen_fills'] + snapshot['seen_fills'])),
             symbol_holds=holds, frozen=False, phase='READY', retry=0, retry_at=None,
         )
+        if snapshot.get('review_only'):
+            # A replacement journal must pass the same checks, including at the
+            # closing auction, without evaluating any orders before approval.
+            self.book.update(frozen=True, phase='REVIEWED')
+            return
         for unit in self.units.values():
             if self._blocked(unit):
                 continue

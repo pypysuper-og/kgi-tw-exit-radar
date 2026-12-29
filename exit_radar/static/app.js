@@ -51,6 +51,7 @@ const entryPriceType=()=>directEntry()?'LMT':$('price-type').value;
 labels['/api/paper-position']='指定價建倉';
 labels['/api/paper-etf']='新增模擬 ETF';
 labels['/api/order-control']='核對並撤銷委託';
+labels['/api/book-recovery']='核對續抱與重建帳本資料';
 const monitorPanel=document.querySelector('.position-panel'), recordsPanel=document.querySelector('.records'), reportPanel=$('broker-reports'),workingPanel=$('working-panel');
 const showcasePanel=$('showcase-panel');
 let showcaseActive=false;
@@ -165,6 +166,7 @@ function applyControls(){
   $('step-button').disabled=state.cursor>=state.total;
   const broker=state.broker||{},live=broker.quote_source==='live',actual=broker.startup_mode==='broker';
   $('monitoring-resume').disabled=locked;
+  $('book-confirm').disabled=!bookRequest||!$('book-agree').checked;
   $('login-submit').disabled=!['logged_out','login_failed'].includes(broker.status)||(state.broker_setup&&state.broker_setup.status!=='ready');
   $('broker-setup-start').disabled=state.broker_setup?.status==='preparing';
   for(const id of ['person-id','login-password','login-environment'])$(id).disabled=$('login-submit').disabled;
@@ -371,6 +373,7 @@ function shortSaleText(u){
   return rule?.status==='FREE'?'允許平盤下券賣':'';
 }
 function exitStatus(unit,quote){
+  if(dismissed(unit))return ['已略過 · 手動處理',state.symbol_holds?.[unit.symbol]||'仍保留成交與庫存核對，本輪不會自動出場'];
   if(monitorState(state.broker).status==='read_only')return state.symbol_holds?.[unit.symbol]?['出場暫停',state.symbol_holds[unit.symbol]]:['唯讀監控','本次禁止券商送單、改單及撤單'];
   if(state.broker?.startup_mode==='broker'&&!monitorState(state.broker).active)return ['出場暫停',monitorState(state.broker).message];
   const order=state.orders.find(o=>o.id===unit.exit);
@@ -522,11 +525,22 @@ function renderBroker(){
   const hybrid=hybridMode();
   const monitoring=monitorState(broker),blocked=(!hybrid&&broker.read_only)||accountMode()&&!monitoring.active;
   if(blocked&&!$('message').classList.contains('error')){clearTimeout(messageTimer);messageTimer=null;$('message').hidden=true}
-  $('monitoring-warning').hidden=!blocked;
+  const review=monitoring.pending_review;
+  const canRebuild=actual&&!broker.read_only&&broker.status==='connected'&&broker.settings_book_ready&&
+    ['disabled','degraded'].includes(monitoring.status);
+  $('monitoring-warning').hidden=!blocked&&!canRebuild;
+  $('book-reset').hidden=!canRebuild;
+  $('book-items').hidden=!canRebuild||!!review||!state.units.some(u=>u.position>0);
+  $('book-carry').hidden=!canRebuild||!!review||!(state.ledger_day<state.clock.slice(0,10))||
+    !state.units.some(u=>u.position>0&&u.side==='LONG');
+  $('book-resume').hidden=!canRebuild||!review;
+  $('monitoring-resume').hidden=!!review&&canRebuild;
   $('monitoring-warning').classList.toggle('disabled',monitoring?.status==='disabled');
   const monitorTitle=(broker.read_only&&!hybrid?'唯讀驗證 · ':'')+(monitoring?.message||'自動出場尚未啟動');
   if($('monitoring-warning-title').textContent!==monitorTitle)$('monitoring-warning-title').textContent=monitorTitle;
-  const monitorDetail=[broker.read_only?'本次為唯讀驗證，所有券商送單、改單及撤單均已封鎖。':'',monitoring?.reason,monitoring?.failure?.action].filter(Boolean).join(' ')||'登入並確認帳號後，系統會自動接回原帳本與當日剩餘部位。';
+  const monitorDetail=review?'舊帳本已封存。請檢視重新納管股數，再確認恢復自動出場。':
+    monitoring.status==='degraded'?'請先查看個別部位的暫停原因並重新核對。重置會影響整個帳號。':
+    [broker.read_only?'本次為唯讀驗證，所有券商送單、改單及撤單均已封鎖。':'',monitoring?.reason,monitoring?.failure?.action].filter(Boolean).join(' ')||'登入並確認帳號後，系統會自動接回原帳本與當日剩餘部位。';
   if($('monitoring-warning-detail').textContent!==monitorDetail)$('monitoring-warning-detail').textContent=monitorDetail;
   $('monitoring-resume').textContent=broker.status==='connected'&&broker.account_key?'重新確認帳號與帳務':'開啟登入與帳號確認';
   monitorAccount.hidden=!broker.account_label;
@@ -818,7 +832,9 @@ function render(){
   if(recording)$('recording-status').textContent=(recording.error?'寫入異常：'+recording.error:recording.dropped?'紀錄有缺口：'+recording.dropped+' 筆未保存':'背景紀錄中 · 已保存 '+fmt(recording.written)+' 筆')+'；待寫入 '+fmt(recording.queued)+' 筆。';
   $('engine-status').textContent='獨立引擎運作中 · 已恢復 '+(state.backend.engine_restarts||0)+' 次。';
   $('holdings-status').textContent=Object.entries(state.external_holdings||{}).map(([s,h])=>s+' 原有整股 '+fmt(h.COMMON)+' 股 / 零股 '+fmt(h.ODD)+' 股').join('；')||'尚未設定既有庫存。';
-  const active=state.units.filter(u=>u.position>0),ids=new Set(active.map(u=>u.ticket));$('empty-state').hidden=active.length>0;
+  const active=state.units.filter(u=>u.position>0),visible=active.filter(u=>!dismissed(u));
+  const ids=new Set(visible.map(u=>u.ticket));
+  $('empty-state').hidden=(view==='bubbles'?visible:active).length>0;
   const markets=new Map(state.quotes.map(quote=>[quote.symbol,quote]));
   const held=new Set(active.map(unit=>unit.symbol));
   const positions=new Map([...held].map(symbol=>[symbol,positionQuote(symbol,markets.get(symbol))]));
@@ -835,7 +851,11 @@ function render(){
   }
   if(accountMode()&&!active.length&&Object.keys(state.symbol_holds||{}).length){$('empty-state').querySelector('h3').textContent='部位資料待核對';$('empty-state').querySelector('p').textContent=Object.entries(state.symbol_holds).map(([symbol,reason])=>symbol+'：'+reason).join('；')}
   if(state.broker?.startup_mode==='broker'&&!monitorState(state.broker).active&&monitorState(state.broker).status!=='read_only'){$('empty-state').querySelector('h3').textContent='出場監控尚未接續';$('empty-state').querySelector('p').textContent='這裡尚不能代表帳戶沒有部位。請以上方監控狀態與券商回報為準，完成恢復後會接回剩餘部位。'}
-  $('active-count').textContent=active.length;
+  if(active.length&&!visible.length){
+    $('empty-state').querySelector('h3').textContent='已移交手動處理';
+    $('empty-state').querySelector('p').textContent='已收起 '+active.length+' 筆部位圖示。持股和成交紀錄仍在「列表」。';
+  }
+  $('active-count').textContent=visible.length===active.length?active.length:visible.length+' 圖示 · '+(active.length-visible.length)+' 已略過';
   $('realized-metric').hidden=hybridMode();
   $('position-count-label').textContent=hybridMode()?'監控中 / 已模擬出場':'持有部位 / 已了結';
   $('position-count').textContent=active.length+' / '+(hybridMode()?state.simulation_exit_count??0:state.summary.closed);
@@ -854,7 +874,7 @@ function render(){
       Aquarium.depart(node,()=>{if(bubbles.get(id)===node){node.remove();bubbles.delete(id);Aquarium.schedule($('bubbles'))}});
     }else{node.remove();bubbles.delete(id)}
   }
-  for(const u of active){
+  for(const u of visible){
     let node=bubbles.get(u.ticket);
     if(node?.dataset.departing){node.remove();bubbles.delete(u.ticket);node=null}
     if(!node){node=Aquarium.createBubble(u.ticket,()=>showUnit(u.ticket));bubbleField.append(node);Aquarium.arrive(node);bubbles.set(u.ticket,node)}
@@ -937,6 +957,9 @@ function renderUnit(){
     if(active?.purpose==='IOC'&&active.filled)rows.push(['IOC 出場進度','已回報 '+fmt(active.filled)+' 股']);
     if(state.symbol_holds?.[u.symbol])rows.push(['待核對',state.symbol_holds[u.symbol]]);
   }
+  $('unit-dismiss').hidden=!u.position||dismissed(u)||state.broker?.startup_mode!=='broker'||state.broker?.read_only||
+    !state.broker?.settings_book_ready||!!state.broker?.monitoring?.pending_review;
+  if(dismissed(u))rows.push(['已移交手動',u.dismissal.at.slice(0,19).replace('T',' ')+' · 本輪不會自動出場']);
   $('unit-detail').innerHTML='<dl>'+rows.map(([a,b])=>'<dt>'+esc(a)+'</dt><dd>'+esc(b)+'</dd>').join('')+'</dl>';applyControls();
 }
 
@@ -1264,6 +1287,118 @@ $('account-confirm').addEventListener('click',()=>act(async()=>{
   try{await command('/api/select-account',{key});renderBroker()}
   catch(error){if(pendingAccountClose===confirmation)pendingAccountClose=null;loginError=error.message;loginFeedback(loginError,true);throw error}
 }));
+function dismissed(unit){return !!unit.dismissal&&!unit.manual_scope_change}
+let itemRequest=null;
+function itemError(error){
+  $('item-error').textContent=error.message;
+  $('item-error').hidden=false;
+  if(!$('item-dialog').open)message(error.message,true);
+}
+function listItems(){
+  itemRequest=null;
+  const held=state.units.filter(u=>u.position>0),prior=state.ledger_day<state.clock.slice(0,10);
+  const remaining=held.filter(u=>!dismissed(u));
+  $('item-error').hidden=$('item-preview').hidden=$('item-approve').hidden=$('item-back').hidden=true;
+  $('item-carry').hidden=!prior||!!remaining.length||!held.length;
+  $('item-guide').textContent=state.broker.account_label+' · '+state.ledger_day+'　尚有 '+remaining.length+' 筆未略過。'+
+    (prior?'確認續抱後，請再檢視今日納管範圍。跨日核對完成前不會自動出場。':'只處理選取的部位，其他部位維持原狀。');
+  const list=$('item-list');list.hidden=false;list.replaceChildren();
+  for(const unit of held){
+    const row=document.createElement('article'),info=document.createElement('div');
+    const title=document.createElement('strong'),note=document.createElement('small');
+    title.textContent=[unit.symbol,unit.name,positionType(unit),unit.side==='LONG'?'多':'空',fmt(unit.position)+' 股'].join(' ');
+    const reason=state.symbol_holds?.[unit.symbol]||'';
+    const quote=positionQuote(unit.symbol,state.quotes.find(q=>q.symbol===unit.symbol));
+    note.textContent=[dismissed(unit)?'已略過 · 手動處理':prior?'跨日未平倉':exitStatus(unit,quote)[0],reason].filter(Boolean).join(' · ');
+    info.append(title,note);row.append(info);
+    if(!dismissed(unit)){
+      const button=document.createElement('button');button.textContent='檢視這一筆';
+      button.addEventListener('click',()=>reviewItem(unit.ticket));row.append(button);
+    }
+    list.append(row);
+  }
+  if(!$('item-dialog').open)$('item-dialog').showModal();
+}
+async function reviewItem(ticket){
+  const owner={ticket,action:'dismiss',run_id:state.run_id,account_key:state.broker.account_key,generation:state.broker.generation};
+  $('item-error').hidden=true;
+  try{
+    const r=await command('/api/book-recovery',{...owner,step:'preview'});
+    if(!$('item-dialog').open)return;
+    itemRequest={...owner,step:'commit',confirmed:true,token:r.token};
+    $('item-list').hidden=$('item-carry').hidden=true;
+    $('item-preview').hidden=$('item-back').hidden=$('item-approve').hidden=false;
+    $('item-symbol').textContent=r.symbol+' · '+(r.credit?'資券':'現股')+(r.side==='LONG'?'做多':'做空')+' · '+fmt(r.shares)+' 股';
+    $('item-data').textContent=r.account+'　'+r.day+(r.credit?'':'　券商現股庫存 '+fmt(r.inventory)+' 股')+(r.reason?'　'+r.reason:'');
+    $('item-effect').textContent=(r.day<r.today?'這筆會從舊帳本的圖示畫面收起。今日新增成交另行核對，不會一起略過。':
+      '這一輪改由你手動處理，停止停利、停損與尾盤出場。若再加碼，合併部位仍須手動處理。')+
+      '不會送單、撤單或認列平倉。列表和庫存差異警示會保留。';
+  }catch(error){itemError(error)}
+}
+$('book-items').addEventListener('click',listItems);
+$('unit-dismiss').addEventListener('click',()=>{const id=selected;$('unit-dialog').close();listItems();reviewItem(id)});
+$('item-close').addEventListener('click',()=>$('item-dialog').close());
+$('item-back').addEventListener('click',listItems);
+$('item-approve').addEventListener('click',async()=>{
+  if(busy||!itemRequest)return;
+  const body=itemRequest;itemRequest=null;
+  try{
+    await command('/api/book-recovery',body);
+    if($('item-dialog').open)listItems();
+  }catch(error){if($('item-dialog').open)listItems();itemError(error)}
+});
+$('item-carry').addEventListener('click',()=>{$('item-dialog').close();act(()=>reviewBook('carry'))});
+let bookRequest=null;
+async function reviewBook(action){
+  const broker=state.broker,resume=action==='resume',carry=action==='carry';
+  const owner={run_id:state.run_id,account_key:broker.account_key,generation:broker.generation};
+  const view=resume?broker.monitoring.pending_review:await command('/api/book-recovery',{...owner,action,step:'preview'});
+  if(!view||owner.run_id!==state.run_id||owner.account_key!==state.broker.account_key||owner.generation!==state.broker.generation)
+    throw Error('帳本或帳號已變更，請重新檢視');
+  bookRequest={...owner,action,step:resume?'resume':'commit',token:view.token,confirmed:true};
+  $('book-title').textContent=resume?'恢復自動出場':carry?'確認現股續抱':'手動重置帳本';
+  $('book-source').textContent=broker.account_label+'　原帳本 '+view.previous_day+'　→　監控日 '+view.day;
+  const rows=$('book-rows');rows.replaceChildren();
+  const columns=['previous','inventory','protected','today','credit'];
+  $('book-manual').hidden=!view.rows.some(r=>r.manual);
+  if(!$('book-manual').hidden)columns.splice(3,0,'manual');
+  for(const r of view.rows){
+    const tr=rows.insertRow();
+    tr.insertCell().textContent=r.symbol;
+    for(const key of columns)tr.insertCell().textContent=(r[key]??0).toLocaleString('zh-TW');
+  }
+  if(!view.rows.length){
+    const cell=rows.insertRow().insertCell();cell.colSpan=6;cell.textContent='沒有需要納管的部位';
+  }
+  $('book-effect').textContent=resume?
+    '恢復後將按原設定監控今日部位。若已到出清時間或符合出場條件，可能立即送出實單。':
+    (carry?'前日現股多單轉為保留庫存，今天新增的成交另行納管。':'依券商庫存與今日成交重建整個帳號的監控範圍。')+
+    '原帳本會封存，沿用交易參數及自選股。重建不會送單或撤單，完成後須另行確認恢復自動出場。';
+  $('book-error').hidden=true;
+  $('book-consent').textContent=resume?'我已確認監控股數，啟用實單自動出場。':'我已核對帳號、保留庫存及今日重新納管的股數。';
+  $('book-confirm').textContent=resume?'恢復自動出場':carry?'確認續抱並重建':'確認重置帳本';
+  $('book-agree').checked=false;
+  $('book-confirm').disabled=true;
+  $('book-dialog').showModal();
+}
+for(const action of ['carry','reset','resume'])
+  $('book-'+action).addEventListener('click',()=>act(()=>reviewBook(action)));
+$('book-agree').addEventListener('change',()=>{$('book-confirm').disabled=!bookRequest||!$('book-agree').checked||busy});
+$('book-cancel').addEventListener('click',()=>$('book-dialog').close());
+$('book-dialog').addEventListener('close',()=>{bookRequest=null});
+$('book-confirm').addEventListener('click',async()=>{
+  if(!bookRequest||!$('book-agree').checked||busy)return;
+  const request=bookRequest;bookRequest=null;
+  try{
+    const result=await command('/api/book-recovery',request);
+    $('book-dialog').close();
+    if(result.ready)message('已重新核對並恢復監控');
+  }catch(error){
+    $('book-error').textContent=error.message;
+    $('book-error').hidden=false;
+    if(!$('book-dialog').open)message(error.message,true);
+  }
+});
 $('monitoring-resume').addEventListener('click',()=>{if(state.broker?.status!=='connected'||!state.broker.account_key){$('login-dialog').showModal();return}act(async()=>{await command('/api/reconcile');renderBroker()})});
 $('logout-button').addEventListener('click',()=>act(async()=>{if(!confirm('登出後將停止即時行情與自動監控；券商未完成委託不會自動取消。確定登出？'))return;await command('/api/logout',{confirmed:true});loginError='';message('已登出券商，帳本保留。')}));
 $('mode-offline').addEventListener('click',()=>act(async()=>{await command('/api/mode',{mode:'offline'});$('login-dialog').close();message('已切回獨立的離線帳本。')}));

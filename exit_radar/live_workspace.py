@@ -217,6 +217,7 @@ class BrokerWorkspace(LiveWorkspace):
         self.opening_inventory = json.loads(row[0]) if row else None
         self.baseline_id = 1
         self.baseline = None
+        self.book_recovery = self.state.get('book_recovery', {})
         self._materialize_external_entries()
         self.latest_inventory = None
         self._repair_control_prices()
@@ -768,6 +769,7 @@ class BrokerWorkspace(LiveWorkspace):
                        for symbol, qty in expected.items()
                        if self.latest_inventory is not None and observed.get(symbol, 0) - (self.baseline or {}).get(symbol, 0) != qty}
         snapshot = super()._snapshot(state)
+        snapshot['ledger_day'] = state['day']
         disputed = {k for k, row in self.venue.items() if row.get('conflicting_create') and not row['broker_id']}
         affected = {state['orders'][k]['unit'] for k in disputed if k in state['orders']}
         for unit in snapshot['units']:

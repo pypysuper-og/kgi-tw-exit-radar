@@ -27,7 +27,16 @@
 <main>
   <section class="status-bar" aria-label="系統狀態"><span id="connection-label" class="status-dot">正在連接工作台</span><span id="quote-availability" role="status" hidden></span><span id="market-date"></span><strong id="market-time">—</strong><button id="market-clock" class="text-button" type="button" hidden></button><span id="source-label"></span><span id="run-label" class="run-id"></span><div class="status-actions"><button id="quote-warning" class="text-button has-alerts" hidden></button><button id="system-messages-open" class="text-button">系統訊息 <span id="system-message-count" class="count" hidden>0</span></button><button id="reconcile" class="activity-action">核對委託與庫存</button></div></section>
   <div class="notification-stack" aria-label="操作與狀態提示">
-    <section id="monitoring-warning" class="monitoring-warning" role="alert" hidden><div><strong id="monitoring-warning-title">自動出場尚未啟動</strong><span id="monitoring-warning-detail"></span></div><button id="monitoring-resume">重新確認帳號與帳務</button></section>
+    <section id="monitoring-warning" class="monitoring-warning" role="alert" hidden>
+      <div><strong id="monitoring-warning-title">自動出場尚未啟動</strong><span id="monitoring-warning-detail"></span></div>
+      <nav aria-label="帳務復原">
+        <button id="monitoring-resume">重新確認帳號與帳務</button>
+        <button id="book-items" hidden>逐筆處理部位</button>
+        <button id="book-carry" hidden>確認續抱</button>
+        <button id="book-reset" hidden>手動重置帳本</button>
+        <button id="book-resume" class="primary" hidden>檢視並恢復自動出場</button>
+      </nav>
+    </section>
     <section id="shutdown-notice" class="monitoring-warning" role="alert" hidden><div><strong>上次結束後需要核對</strong><span id="shutdown-notice-detail"></span></div><button id="shutdown-notice-dismiss">知道了</button></section>
     <p id="inventory-warning" class="position-warning" role="status" hidden></p>
     <section id="activity" class="activity-bar" hidden><span id="activity-icon" class="status-dot" aria-hidden="true"></span><div class="activity-copy" role="status" aria-live="polite"><strong id="activity-title">正在載入交易狀態</strong><span id="activity-detail">讀取帳本、委託與庫存</span><time id="activity-elapsed"></time><button id="activity-login" class="text-button" hidden>開啟登入與行情 →</button></div><button id="activity-dismiss" class="notice-close" aria-label="收起狀態提示" title="收起提示，狀態仍可在上方查看">×</button></section>
@@ -186,7 +195,26 @@
   <p id="initial-mode-error" class="hint" role="status"></p>
   <div class="mode-dialog-footer"><p class="hint">各模式獨立記帳。結束程式會停止監控。</p><button id="initial-mode-exit" class="text-button">結束程式</button></div>
 </dialog>
-<dialog id="unit-dialog"><button class="dialog-close" data-close="unit-dialog" aria-label="關閉">×</button><h2 id="unit-title"></h2><div id="unit-detail"></div><p class="hint">手動平倉可透過其他平台，成交回報確認後會更新部位。</p></dialog>
+<dialog id="unit-dialog"><button class="dialog-close" data-close="unit-dialog" aria-label="關閉">×</button><h2 id="unit-title"></h2><div id="unit-detail"></div><p class="hint">手動平倉可透過其他平台，成交回報確認後會更新部位。</p>
+  <button id="unit-dismiss" hidden>移交手動並收起圖示…</button>
+</dialog>
+<dialog id="item-dialog" aria-labelledby="item-title">
+  <h2 id="item-title">逐筆處理部位</h2>
+  <p id="item-guide"></p>
+  <div id="item-list"></div>
+  <section id="item-preview" hidden>
+    <h3 id="item-symbol"></h3>
+    <p id="item-data"></p>
+    <p id="item-effect"></p>
+  </section>
+  <p id="item-error" role="alert" hidden></p>
+  <div class="dialog-actions">
+    <button id="item-close">關閉</button>
+    <button id="item-back" hidden>返回清單</button>
+    <button id="item-approve" class="primary" hidden>確認並略過這一筆</button>
+    <button id="item-carry" class="primary" hidden>檢視今日納管範圍</button>
+  </div>
+</dialog>
 <dialog id="order-control-dialog" aria-labelledby="order-control-title" aria-describedby="order-control-detail">
   <button class="dialog-close" data-close="order-control-dialog" aria-label="關閉">×</button>
   <h2 id="order-control-title">確認撤單</h2>
@@ -330,4 +358,17 @@
 </dialog>
 <dialog id="shutdown-dialog"><h2>結束交易工作台？</h2><p>將停止行情與策略評估並嘗試保存帳本。若清理卡住，程式會留下最後已知狀態後退出。</p><div id="shutdown-impact" class="shutdown-impact">正在核對目前狀態…</div><p class="hint">不會代為撤單或平倉。重新啟動後先核對原委託與庫存。</p><div class="dialog-actions"><button id="shutdown-cancel">繼續使用</button><button id="shutdown-confirm" class="danger">保存並結束程式</button></div></dialog>
 <section id="shutdown-screen" class="shutdown-screen" hidden aria-live="polite"><div class="shutdown-card"><span id="shutdown-icon" class="spinner large" aria-hidden="true"></span><p class="eyebrow">TRADING DESK</p><h1 id="shutdown-title">正在結束工作台</h1><p id="shutdown-stage">停止接收新操作</p><ol id="shutdown-steps"></ol><p id="shutdown-note" class="hint">請保留此頁，等待程式確認結束。</p><div id="shutdown-recovery" hidden><button id="shutdown-retry">再次要求結束</button><button id="shutdown-window-close">關閉視窗或分頁</button><button id="shutdown-return">返回狀態畫面</button></div></div></section>
+<dialog id="book-dialog" aria-labelledby="book-title">
+  <h2 id="book-title">核對部位</h2>
+  <p id="book-source"></p>
+  <div class="book-table"><table>
+    <thead><tr><th>股票</th><th>原帳本</th><th>現股庫存</th><th>保留庫存</th><th id="book-manual" hidden>已略過</th><th>今日現股</th><th>今日資券</th></tr></thead>
+    <tbody id="book-rows"></tbody>
+  </table></div>
+  <p class="hint">單位為股，負數代表空單。只有「今日現股」與「今日資券」會納入自動出場。</p>
+  <p id="book-effect"></p>
+  <label class="book-agree"><input type="checkbox" id="book-agree"><span id="book-consent"></span></label>
+  <p id="book-error" role="alert" hidden></p>
+  <div class="dialog-actions"><button id="book-cancel">取消</button><button id="book-confirm" class="primary" disabled>確認</button></div>
+</dialog>
 </body></html>

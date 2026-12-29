@@ -341,7 +341,7 @@ def cancellation_plan(payload, run_id, rows):
         if not row or not row['can_cancel'] or row['cancel_token'] != item.get('cancel_token'):
             raise ValueError('委託或部位已變更、重複或待確認，請更新明細後再操作')
         if scope == 'auto' and row['origin'] != 'bubble_exit':
-            raise ValueError('一鍵全撤只適用泡泡自動出場單')
+            raise ValueError('一鍵全撤只適用雷達自動出場單')
         stop = item.get('stop_monitoring', False)
         if type(stop) is not bool or (stop and not row['can_stop']):
             raise ValueError('這筆委託不能停止該部位的自動出場監控')

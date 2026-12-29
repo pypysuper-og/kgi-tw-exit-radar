@@ -88,7 +88,7 @@ def csv_source(text):
 
 class Workspace:
     def __init__(self, runtime, *, new=False, config=None, source=None, resume=False, reference_data=None, live=False,
-                 recording_context=None, market_now=None, awaiting_login=False):
+                 recording_context=None, market_now=None, awaiting_login=False, publish=True):
         self.live = live
         self.on_activity = None
         self.should_stop = lambda: False
@@ -199,7 +199,8 @@ class Workspace:
             self._schedule_recovery('重建通道、訂閱及策略帳務')
         self._drain()
         self._save()
-        write_manifest(manifest, self.run_id)
+        if publish:
+            write_manifest(manifest, self.run_id)
 
     @property
     def state(self):
